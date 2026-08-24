@@ -56,6 +56,15 @@ echo -e "${YELLOW}Running import consistency tests...${NC}"
 echo "Running js/tests/imports.test.js..."
 node js/tests/imports.test.js
 echo -e "${GREEN}✓ import consistency tests passed!${NC}"
+echo -e "${YELLOW}Running flow-graph tests...${NC}"
+echo "Running js/lib/flow/flow-graph.test.js..."
+node js/lib/flow/flow-graph.test.js
+echo -e "${GREEN}✓ flow-graph tests passed!${NC}"
+
+echo -e "${YELLOW}Running flow-layout tests...${NC}"
+echo "Running js/lib/flow/flow-layout.test.js..."
+node js/lib/flow/flow-layout.test.js
+echo -e "${GREEN}✓ flow-layout tests passed!${NC}"
 
 echo -e "${YELLOW}Running expressions tests...${NC}"
 echo "Running js/lib/expressions/expressions.test.js..."
