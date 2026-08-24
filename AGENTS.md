@@ -17,6 +17,7 @@ js/
 ├── action-specs.js — ACTION_SPECS: реестр экшнов для редактора (категории, типы полей)
 ├── editor.js       — ScenesEditor: UI редактора (палитра → группы → карточки экшнов)
 ├── editor-fields.js — конвертеры formValues ↔ args для типизированных карточек
+├── editor-graph.js — FlowGraphView: граф переходов сцены на Drawflow (режим «⬡ Граф»)
 ├── editor-stage.js — LiveStageView: живой режим сцены «🎬 Сцена» (сцена, таймлайн, драг, inline-правки)
 ├── editor-preview.js — createStagePreview: live-превью сцены 16:9 из настоящих шаблонов игры
 ├── editor-context.js — buildEditorContext: ресурсы игры (persons/backgrounds/templates) с URL для превью
@@ -27,6 +28,9 @@ js/
     ├── act/act-serializer.js      — ActSerializer: AST → текст .act (round-trip к парсеру)
     ├── act/ast-editor.js          — чистые CRUD-хелперы над AST групп/экшнов
     ├── expressions/expressions.js — ExpressionsParser: парсер и вычисление выражений
+    ├── flow/flow-graph.js        — buildFlowGraph: AST → {nodes, edges}; resolveEdgeAction
+    ├── flow/flow-layout.js       — layoutGraph: раскладка узлов графа (ряды × колонки)
+    ├── drawflow/drawflow.js      — вендорная либа Drawflow (ES-модуль, MIT; стили css/vendor-drawflow.css)
     ├── layout/anchor.js          — computeAnchorStyles: чистая математика якорей 0..1 (рантайм и превью)
     ├── scene/stage-state.js      — редьюсер состояния сцены: applyActionToStage + buildStageSnapshot (фон/персонажи/оверлей + source-акции)
     ├── scene/drag-binding.js     — чистая логика драга Live-сцены: snap к бортикам, pointerToAnchor, умная запись (update/insert-move)
@@ -185,9 +189,13 @@ const result = parser.evaluate(); // число, строка или boolean
 - **Превью сцены и контекст ресурсов**: `createStagePreview` (`editor-preview.js`) строит бокс 16:9 из настоящих шаблонов и стилей игры (per-game styles.css инжектится со скоупом под `.stage-preview`); ресурсы берутся из `buildEditorContext` (`editor-context.js`: persons/sprites/backgrounds/scenes/templates с URL). Геометрия спрайтов — `computeAnchorStyles` из `js/lib/layout/anchor.js`, одна математика для игры и превью.
 
 
+### Граф переходов (`js/editor-graph.js`, кнопка «⬡ Граф»)
+
+Визуальный граф сцены на Drawflow: группы — ноды, переходы — провода (`js/lib/flow/flow-graph.js`: `buildFlowGraph` умеет goto/if/gotoScene/gotoNextScene и implicit fall-through; `flow-layout.js` раскладывает ряды по самой длинной цепочке). Провод рисуется/удаляется мышью (создаёт `goto`/`if` в AST), клик по проводу — инфо-панель. Позиции нод хранятся в localStorage per игра+сцена.
+
 ### Live-режим сцены (`js/editor-stage.js`, кнопка «🎬 Сцена»)
 
-Второй режим редактора (рядом с «☰ Карточки»): сцена 16:9 из настоящих шаблонов игры, таймлайн групп/экшнов (курсор = выбранный экшн), инспектор справа. Состояние сцены на курсоре даёт чистый редьюсер `lib/scene/stage-state.js` (`buildStageSnapshot(groups, cursor)` — префикс AST в порядке записи, те же source-указатели `overlaySource`/`backgroundSource`).
+Режим редактора (наряду с «☰ Карточки» и «⬡ Граф»): сцена 16:9 из настоящих шаблонов игры, таймлайн групп/экшнов (курсор = выбранный экшн), инспектор справа. Состояние сцены на курсоре даёт чистый редьюсер `lib/scene/stage-state.js` (`buildStageSnapshot(groups, cursor)` — префикс AST в порядке записи, те же source-указатели `overlaySource`/`backgroundSource`).
 
 - **Драг персонажей мышью**: захват спрайта (не фона), снап к бортикам/центру (`x∈{0,.2,.5,.8,1}`, `y∈{0,.5,1}`, направляющие), запись на `pointerup`. Куда пишется — решает `resolveDragDestination` (`lib/scene/drag-binding.js`): правит позиционирующий экшн под курсором, иначе ближайший до курсора, иначе вставляет `movePersonSprite` перед курсорным экшном. Персонажа с палитры можно перетащить на сцену (создастся `showPersonSprite` в точке дропа) или кликнуть (появится в центре). Фон меняется палитрой миниатюр (правит source-`setBackground` или вставляет в начало группы).
 - **Inline-правки в оверлее**: клик по тексту диалога/автору/тайтлу/вопросу/варианту на сцене открывает редактор прямо поверх блока; коммит — blur/Enter (Ctrl+Enter в textarea), Esc — отмена; запись в AST — через те же spec-конвертеры, что карточки.
@@ -236,6 +244,8 @@ node js/lib/act/act-parser.test.js          # ActParser
 node js/lib/act/act-serializer.test.js      # ActSerializer + round-trip
 node js/lib/act/ast-editor.test.js          # AST-хелперы редактора
 node js/action-specs.test.js                # реестр экшнов + конвертеры полей
+node js/lib/flow/flow-graph.test.js         # модель графа переходов
+node js/lib/flow/flow-layout.test.js        # раскладка графа
 node js/lib/layout/anchor.test.js           # математика якорей, матрица разрешений
 node js/editor-context.test.js              # контекст ресурсов редактора
 node js/lib/expressions/expressions.test.js # Expressions

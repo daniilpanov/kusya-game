@@ -20,6 +20,8 @@ import { LiveStageView } from '#/editor-stage.js';
 import { resolveDragDestination, applyDragDestination, setActionPersonSprite, actionPersonId } from '#/lib/scene/drag-binding.js';
 import { buildStageSnapshot } from '#/lib/scene/stage-state.js';
 import { buildEditorContext } from '#/editor-context.js';
+import { buildFlowGraph, resolveEdgeAction } from '#/lib/flow/flow-graph.js';
+import { FlowGraphView } from '#/editor-graph.js';
 
 export class ScenesEditor {
     constructor() {
@@ -86,6 +88,22 @@ export class ScenesEditor {
             onStatus: message => this.setStatus(message),
         });
 
+        this.$flowToggleBtn = document.getElementById('flowToggleBtn');
+        this.$flowWrap = document.getElementById('flowWrap');
+        this.$flowCanvas = document.getElementById('flowCanvas');
+        this.$flowInfo = document.getElementById('flowInfo');
+
+        this.flowView = new FlowGraphView({
+            canvas: this.$flowCanvas,
+            info: this.$flowInfo,
+            getData: () => this.currentFlowData(),
+            onSelectGroup: key => this.selectGroupFromGraph(key),
+            onOpenGroup: key => this.openGroupFromGraph(key),
+            onCreateGoto: (src, dst) => this.createGotoFromGraph(src, dst),
+            onCreateIf: (src, dst, condition) => this.createIfFromGraph(src, dst, condition),
+            onDeleteEdgeAction: edge => this.deleteEdgeAction(edge),
+            onStatusMessage: message => this.setStatus(message),
+        });
     }
 
     async init() {
@@ -98,6 +116,10 @@ export class ScenesEditor {
 
         this.bindPaletteDropTargets();
         this.renderPalette();
+        this.flowView.start();
+
+        this.$flowToggleBtn.addEventListener('click', () =>
+            this.setMode(this.mode === 'graph' ? 'cards' : 'graph'));
 
         this.$stageToggleBtn.addEventListener('click', () =>
             this.setMode(this.mode === 'stage' ? 'cards' : 'stage'));
@@ -175,6 +197,7 @@ export class ScenesEditor {
         this.$addGroupBtn.disabled = true;
         this.$addActionBtn.disabled = true;
         this.$stageToggleBtn.disabled = true;
+        this.$flowToggleBtn.disabled = true;
         this.setMode('cards');
         this.renderGroups();
         this.renderActions();
@@ -207,6 +230,7 @@ export class ScenesEditor {
         this.$saveBtn.disabled = false;
         this.$addGroupBtn.disabled = false;
         this.$stageToggleBtn.disabled = false;
+        this.$flowToggleBtn.disabled = false;
         this.setStatus(`Сцена "${sceneKey}" загружена`, 'success');
         this.renderGroups();
         this.renderActions();
@@ -290,21 +314,30 @@ export class ScenesEditor {
 
     setMode(mode) {
         if (mode === this.mode) return;
-        if (mode === 'stage' && !this.ast) return;
+        if ((mode === 'graph' || mode === 'stage') && !this.ast) return;
 
         this.mode = mode;
+        const graph = mode === 'graph';
         const stage = mode === 'stage';
-        document.querySelector('.editor-layout').classList.toggle('hidden', stage);
+        document.querySelector('.editor-layout').classList.toggle('hidden', graph || stage);
+        this.$flowWrap.classList.toggle('hidden', !graph);
         this.$stageWrap.classList.toggle('hidden', !stage);
+        this.$flowToggleBtn.textContent = graph ? '☰ Карточки' : '⬡ Граф';
         this.$stageToggleBtn.textContent = stage ? '☰ Карточки' : '🎬 Сцена';
 
-        if (stage) {
+        if (graph) {
+            this.flowView.show(`${this.game.resource}|${this.sceneFileName}`);
+            this.stageView.hide();
+        } else if (stage) {
             this.stageView.show();
+            this.flowView.hide();
             // On narrow screens the stage sits below the header/toolbars;
             // bring it into view instead of leaving the user at the top.
             this.$stageWrap.scrollIntoView({ block: 'start' });
-        } else
+        } else {
+            this.flowView.hide();
             this.stageView.hide();
+        }
     }
 
 
@@ -502,6 +535,73 @@ export class ScenesEditor {
         this.setStatus('Изменения применены');
     }
 
+    currentFlowData() {
+        if (!this.ast || !this.descriptor) return null;
+        return {
+            groups: this.ast.groups,
+            graph: buildFlowGraph({
+                groups: this.ast.groups,
+                sceneKeys: Object.keys(this.descriptor.scenes ?? {}),
+            }),
+        };
+    }
+
+    groupByKey(key) {
+        return this.ast?.groups.find(group => String(group.key) === String(key)) ?? null;
+    }
+
+    selectGroupFromGraph(key) {
+        const index = this.ast?.groups.findIndex(group => String(group.key) === key);
+        if (index === undefined || index === -1) return;
+
+        // Light update: rebuilding everything would interrupt canvas dragging
+        this.selectedGroupIdx = index;
+        [...this.$groupsList.children].forEach((el, i) =>
+            el.classList.toggle('selected', i === index));
+        this.$currentGroupKey.textContent = this.ast.groups[index].key;
+    }
+
+    openGroupFromGraph(key) {
+        const index = this.ast?.groups.findIndex(group => String(group.key) === key);
+        if (index === undefined || index === -1) return;
+        this.setMode('cards');
+        this.selectGroup(index);
+    }
+
+    createGotoFromGraph(sourceKey, targetKey) {
+        const group = this.groupByKey(sourceKey);
+        if (!group) return;
+
+        insertAction(group, group.actions.length, createAction('goto', [targetKey]));
+        this.renderGroups();
+        this.renderActions();
+        this.setStatus(`[${sourceKey}] → goto(${targetKey}) добавлен`);
+    }
+
+    createIfFromGraph(sourceKey, targetKey, condition) {
+        const group = this.groupByKey(sourceKey);
+        if (!group) return;
+
+        insertAction(group, group.actions.length, createAction('if', [condition, targetKey]));
+        this.renderGroups();
+        this.renderActions();
+        this.setStatus(`[${sourceKey}] → if(${condition}): ${targetKey} добавлен`);
+    }
+
+    deleteEdgeAction(edge) {
+        const group = this.ast?.groups[edge.from];
+        if (!group) return;
+
+        const index = resolveEdgeAction(group, edge);
+        if (index === -1)
+            return this.setStatus('Действие перехода не найдено в группе', 'error');
+
+        removeAction(group, index);
+        this.renderGroups();
+        this.renderActions();
+        this.setStatus(`Переход из [${group.key}] удалён`);
+    }
+
     addAction() {
         const ast = this.requireAst();
         if (this.selectedGroupIdx === -1)
@@ -607,6 +707,8 @@ export class ScenesEditor {
             item.append(keyEl, countEl, upBtn, downBtn, editBtn, delBtn);
             this.$groupsList.appendChild(item);
         });
+
+        this.flowView.syncIfVisible();
     }
 
     renderActions() {
