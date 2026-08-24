@@ -32,6 +32,11 @@ echo "Running js/action-specs.test.js..."
 node js/action-specs.test.js
 echo -e "${GREEN}✓ action-specs tests passed!${NC}"
 
+echo -e "${YELLOW}Running anchor tests...${NC}"
+echo "Running js/lib/layout/anchor.test.js..."
+node js/lib/layout/anchor.test.js
+echo -e "${GREEN}✓ anchor tests passed!${NC}"
+
 echo -e "${YELLOW}Running expressions tests...${NC}"
 echo "Running js/lib/expressions/expressions.test.js..."
 node js/lib/expressions/expressions.test.js
