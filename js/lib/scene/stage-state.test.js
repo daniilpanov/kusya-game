@@ -25,7 +25,7 @@ const ctx = { personNames: { vi: 'Vi', bob: 'Bob' } };
 
 {
     const state = createStageState();
-    assert.deepEqual(state, { background: null, persons: {}, overlay: null });
+    assert.deepEqual(state, { background: null, persons: {}, overlay: null, overlaySource: null, backgroundSource: null });
 
     applyActionToStage(state, act('setBackground', 'bg1'));
     applyActionToStage(state, act('showChoice', 'k', 'Q?', 'a', 'b'));
@@ -254,7 +254,7 @@ const ctx = { personNames: { vi: 'Vi', bob: 'Bob' } };
     applyActionToStage(state, act('goto', '2'));
     applyActionToStage(state, act('unknownAction', 'x'));
     applyActionToStage(state, act('end'));
-    assert.deepEqual(state, { background: null, persons: {}, overlay: null });
+    assert.deepEqual(state, { background: null, persons: {}, overlay: null, overlaySource: null, backgroundSource: null });
 }
 
 // --- buildStageSnapshot: no cursor, cursor -1, mid-group, all ---
@@ -273,7 +273,7 @@ const ctx = { personNames: { vi: 'Vi', bob: 'Bob' } };
 
     // cursor inside the first group, before its first action
     const before0 = buildStageSnapshot(groups, { groupIndex: 0, actionIndex: -1 });
-    assert.deepEqual(before0, { background: null, persons: {}, overlay: null });
+    assert.deepEqual(before0, { background: null, persons: {}, overlay: null, overlaySource: null, backgroundSource: null });
 
     // cursor at last action of first group
     const at0 = buildStageSnapshot(groups, { groupIndex: 0, actionIndex: 1 });
@@ -303,6 +303,31 @@ const ctx = { personNames: { vi: 'Vi', bob: 'Bob' } };
     // snapshot is a clone: mutating it does not poison a rebuild
     all.persons.vi.visible = false;
     assert.equal(buildStageSnapshot(groups).persons.vi.visible, true);
+}
+
+// --- overlay/background source tracking for live editor inline editing ---
+
+{
+    const groups = [
+        { key: '0', actions: [act('setBackground', 'bg1'), act('showTitle', 'Start')] },
+        { key: '1', actions: [act('showPhrasePerson', 'vi.default', null, 'hi'), act('showChoice', 'k', 'Q?', 'a')] },
+    ];
+
+    const atTitle = buildStageSnapshot(groups, { groupIndex: 0, actionIndex: 1 });
+    assert.deepEqual(atTitle.backgroundSource, { groupIndex: 0, actionIndex: 0 });
+    assert.deepEqual(atTitle.overlaySource, { groupIndex: 0, actionIndex: 1 });
+
+    const atChoice = buildStageSnapshot(groups, { groupIndex: 1, actionIndex: 1 });
+    assert.deepEqual(atChoice.overlaySource, { groupIndex: 1, actionIndex: 1 });
+    assert.deepEqual(atChoice.backgroundSource, { groupIndex: 0, actionIndex: 0 });
+
+    // cursor before any overlay in its group keeps the earlier source
+    const before = buildStageSnapshot(groups, { groupIndex: 1, actionIndex: -1 });
+    assert.deepEqual(before.overlaySource, { groupIndex: 0, actionIndex: 1 });
+
+    // no-cursor fold tracks the last producer too
+    const allSnap = buildStageSnapshot(groups);
+    assert.deepEqual(allSnap.overlaySource, { groupIndex: 1, actionIndex: 1 });
 }
 
 console.log('All stage-state tests passed!');
