@@ -3,6 +3,7 @@ import { SceneController } from '#/scene.js';
 import { createHandlersMap } from '#/actions.js';
 import { PersonController } from '#/person.js';
 import { Game } from '#/game.js';
+import { ExpressionsParser } from '#/lib/expressions/expressions.js';
 
 const makeController = (content, actionsHandler, onActionError = undefined) =>
     new SceneController('test-scene', content, actionsHandler, onActionError);
@@ -185,6 +186,11 @@ const makeController = (content, actionsHandler, onActionError = undefined) =>
     );
 
     assert.throws(
+        () => handlers.action_hidePerson.call(gameStub, ['vi.default']),
+        /Person "vi" not found/
+    );
+
+    assert.throws(
         () => handlers.action_addStats.call(gameStub, ['alive', 1]),
         /Stat "alive" not found/
     );
@@ -205,6 +211,86 @@ const makeController = (content, actionsHandler, onActionError = undefined) =>
         () => Game.prototype.handleAction.call(gameLike, { name: 'nope', args: [] }),
         /Unknown action "nope"/
     );
+}
+
+// --- Text interpolation + explicit person visibility semantics ---
+
+{
+    const variables = { bonus: 5, name: 'Ann' };
+    const rendered = { dialog: [], choices: [], title: [] };
+    const classListStub = () => ({ add() {}, remove() {} });
+    const makePerson = name => ({
+        name,
+        visible: false,
+        sprite: null,
+        show(sprite) { this.visible = true; this.sprite = sprite; },
+        hide() { this.visible = false; },
+        setAnchorPosition() {},
+    });
+
+    const gameStub = {
+        backgrounds: {},
+        stats: {},
+        variables,
+        persons: { vi: makePerson('Vi'), bob: makePerson('Bob') },
+        activePersons: [],
+        expressionsParser: new ExpressionsParser({
+            getFromContextCallback: varName => variables[varName],
+        }),
+        templateWrappers: {
+            dialog: { classList: classListStub() },
+            choices: { classList: classListStub() },
+            sceneTitle: { classList: classListStub() },
+        },
+        templates: {
+            dialog: { render: data => rendered.dialog.push(data) },
+            choices: { render: data => rendered.choices.push(data) },
+            sceneTitle: { render: data => rendered.title.push(data) },
+        },
+        bgWrapper: { innerHTML: '', appendChild() {} },
+    };
+    // Mirror Game's binding so delegated this.handlersMap.* calls keep `this`.
+    gameStub.handlersMap = Object.fromEntries(
+        Object.entries(createHandlersMap()).map(([key, func]) => [key, func.bind(gameStub)]),
+    );
+    const handlers = gameStub.handlersMap;
+
+    // Interpolation in dialog text: known vars/expressions replaced (trimmed), unknown stays literal.
+    handlers.action_showPersonSprite(['bob.default']);
+    handlers.action_showPersonSprite(['vi.default']);
+    handlers.action_showPhrasePerson([
+        'vi.default', null,
+        'Bonus is {bonus}, hi { name }, expr { bonus + 1 }, unknown {unknownVar}',
+    ]);
+    assert.equal(rendered.dialog.at(-1).text, 'Bonus is 5, hi Ann, expr 6, unknown {unknownVar}');
+    assert.equal(rendered.dialog.at(-1).author, 'Vi');
+    // v2 default: phrase does not hide other persons
+    assert.equal(gameStub.persons.vi.visible, true);
+    assert.equal(gameStub.persons.bob.visible, true);
+
+    // Explicit hideAllOther=true in phrase hides others but not the speaker.
+    handlers.action_showPhrasePerson(['vi.default', null, 'Alone', true]);
+    assert.equal(gameStub.persons.vi.visible, true);
+    assert.equal(gameStub.persons.bob.visible, false);
+
+    // hidePerson hides exactly that person
+    handlers.action_showPersonSprite(['bob.default']);
+    handlers.action_hidePerson(['bob.default']);
+    assert.equal(gameStub.persons.bob.visible, false);
+    assert.equal(gameStub.persons.vi.visible, true);
+
+    // Interpolation in choice text, NOT in variants; default does not hide others.
+    handlers.action_showPersonSprite(['bob.default']);
+    handlers.action_showChoicePerson(['k1', 'vi.default', 'Pick {bonus}?', '{bonus} variant', 'plain']);
+    const choiceRender = rendered.choices.at(-1);
+    assert.equal(choiceRender.text, 'Pick 5?');
+    assert.deepEqual(choiceRender.choicesList.map(v => v.content), ['{bonus} variant', 'plain']);
+    assert.equal(gameStub.persons.bob.visible, true);
+
+    // Interpolation in title; showTitle renders and returns undefined (no timer promise).
+    const titleResult = handlers.action_showTitle(['Chapter {bonus}']);
+    assert.equal(titleResult, undefined);
+    assert.deepEqual(rendered.title.at(-1), { title: 'Chapter 5' });
 }
 
 console.log('All runtime error tests passed!');

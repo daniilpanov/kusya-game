@@ -89,6 +89,13 @@ export const ACTION_SPECS = {
             { key: 'y', label: 'Y', kind: 'number' },
         ],
     },
+    hidePerson: {
+        title: 'Скрыть персонажа',
+        category: 'Персонаж',
+        args: [
+            { key: 'person', label: 'Персонаж', kind: 'person' },
+        ],
+    },
 
     if: {
         title: 'Если … то к группе',
