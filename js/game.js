@@ -68,11 +68,13 @@ export class Game {
                 styleEl.innerHTML = res.body.innerHTML;
                 headInjections.push(styleEl);
             } else {
-                const kind = TemplateRenderer.detect(res.body);
+                // NOTE: pass the whole Document, not res.body — DOMParser puts
+                // <template> elements into <head>, so body-only search misses v2 templates.
+                const kind = TemplateRenderer.detect(res);
 
                 if (kind === 'v2') {
                     const requiredSlots = { dialog: ['text'], choices: ['items'], sceneTitle: ['title'] }[templateName] ?? [];
-                    const renderer = new TemplateRenderer(res.body, {
+                    const renderer = new TemplateRenderer(res, {
                         requiredSlots,
                         typeText: (t, el) => TemplaterTyperExtension.type(t, el),
                     });
