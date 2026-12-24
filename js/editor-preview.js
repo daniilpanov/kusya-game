@@ -4,6 +4,7 @@
 
 import { computeAnchorStyles } from '#/lib/layout/anchor.js';
 import { parsePersonSprite } from '#/lib/scene/drag-binding.js';
+import { TemplateRenderer } from '#/lib/templater/template-renderer.js';
 import { Utils } from '#/utils.js';
 
 const templateCache = new Map(); // url -> parsed template body element
@@ -24,6 +25,28 @@ async function fetchTemplateBody(url) {
         templateCache.set(url, firstChild);
     }
     return templateCache.get(url);
+}
+
+const templateDocCache = new Map(); // url -> parsed Document
+const v2RendererCache = new Map(); // url -> TemplateRenderer|null (null = legacy template)
+
+async function fetchTemplateDocument(url) {
+    if (!templateDocCache.has(url)) {
+        const text = await (await Utils.fetch(url)).text();
+        templateDocCache.set(url, new DOMParser().parseFromString(text, 'text/html'));
+    }
+    return templateDocCache.get(url);
+}
+
+// v2 templates render through the same TemplateRenderer the game uses
+// (one slot-filling implementation); legacy templates keep the manual
+// [data-bs-injection-key] fill below (typer must stay off in previews).
+async function getV2Renderer(url) {
+    if (!v2RendererCache.has(url)) {
+        const doc = await fetchTemplateDocument(url);
+        v2RendererCache.set(url, TemplateRenderer.detect(doc) === 'v2' ? new TemplateRenderer(doc) : null);
+    }
+    return v2RendererCache.get(url);
 }
 
 const styleCache = new Map(); // url -> css text
@@ -171,6 +194,15 @@ export async function createStagePreview(context, { width = 560 } = {}) {
         async showDialog({ author, text }) {
             if (!dialogTemplateURL)
                 return;
+
+            const renderer = await getV2Renderer(dialogTemplateURL);
+            if (renderer) {
+                dialogue.innerHTML = '';
+                dialogue.appendChild(renderer.render({ author: author ?? '', text: text ?? '' }));
+                activateDialog(true);
+                return;
+            }
+
             const template = await fetchTemplateBody(dialogTemplateURL);
             if (!template)
                 return;
@@ -193,9 +225,30 @@ export async function createStagePreview(context, { width = 560 } = {}) {
             fillSlotValues(dialogue, { author: author ?? '', text: text ?? '' });
         },
 
-        async showChoices({ author, text, choices }) {
+        async showChoices({ author, text, choices, choiceKey = '' }) {
             if (!choicesTemplateURL)
                 return;
+
+            const renderer = await getV2Renderer(choicesTemplateURL);
+            if (renderer) {
+                choicesBox.innerHTML = '';
+                choicesBox.appendChild(renderer.render({
+                    author: author ?? '',
+                    text: text ?? '',
+                    question: text ?? '',
+                    choiceKey,
+                    choices: choices ?? [],
+                }));
+                activateDialog(false);
+
+                // preview-only affordance: clicking a variant marks it picked
+                for (const btn of choicesBox.querySelectorAll('[data-choice-variant]'))
+                    btn.addEventListener('click', () =>
+                        [...btn.parentElement?.children ?? []].forEach(child =>
+                            child.classList.toggle('picked', child === btn)));
+                return;
+            }
+
             const template = await fetchTemplateBody(choicesTemplateURL);
             if (!template)
                 return;
@@ -279,6 +332,15 @@ export async function createStagePreview(context, { width = 560 } = {}) {
         async showTitle(title) {
             if (!titleTemplateURL)
                 return;
+
+            const renderer = await getV2Renderer(titleTemplateURL);
+            if (renderer) {
+                sceneTitle.innerHTML = '';
+                sceneTitle.appendChild(renderer.render({ title: title ?? '' }));
+                sceneTitle.classList.remove('inactive');
+                return;
+            }
+
             const template = await fetchTemplateBody(titleTemplateURL);
             if (!template)
                 return;
@@ -342,7 +404,7 @@ export async function createStagePreview(context, { width = 560 } = {}) {
                 this.hideDialog();
                 this.hideTitle();
                 const author = overlay.author || personNameOf(overlay.personSprite) || '...';
-                await this.showChoices({ author, text: overlay.text ?? '', choices: overlay.choices ?? [] });
+                await this.showChoices({ author, text: overlay.text ?? '', choices: overlay.choices ?? [], choiceKey: overlay.choiceKey ?? '' });
             } else if (overlay?.kind === 'title') {
                 setLiveOverlay('title');
                 this.hideDialog();
