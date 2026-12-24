@@ -42,6 +42,11 @@ echo "Running js/editor-context.test.js..."
 node js/editor-context.test.js
 echo -e "${GREEN}✓ editor-context tests passed!${NC}"
 
+echo -e "${YELLOW}Running import consistency tests...${NC}"
+echo "Running js/tests/imports.test.js..."
+node js/tests/imports.test.js
+echo -e "${GREEN}✓ import consistency tests passed!${NC}"
+
 echo -e "${YELLOW}Running expressions tests...${NC}"
 echo "Running js/lib/expressions/expressions.test.js..."
 node js/lib/expressions/expressions.test.js
