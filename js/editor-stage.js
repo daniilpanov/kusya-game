@@ -323,7 +323,13 @@ export class LiveStageView {
             /* synthetic events may reject capture; window listeners still track */
         }
 
-        let last = { x: entry.x ?? 0.5, y: entry.y ?? 0.5 };
+        const startEntry = { x: entry.x ?? 0.5, y: entry.y ?? 0.5 };
+        const startPointer = pointerToAnchor(
+            event.clientX, event.clientY,
+            this._preview.root.getBoundingClientRect());
+        const startClient = { x: event.clientX, y: event.clientY };
+        let last = { ...startEntry };
+        let moved = false;
         let finished = false;
 
         const hideGuides = () => {
@@ -332,12 +338,23 @@ export class LiveStageView {
         };
 
         const onMove = moveEvent => {
+            // Below a few px this is a click-to-select, not a drag: don't
+            // move the sprite and don't write anything to the AST on release.
+            if (!moved
+                && Math.hypot(moveEvent.clientX - startClient.x, moveEvent.clientY - startClient.y) < 4)
+                return;
+            moved = true;
+
             const anchor = pointerToAnchor(
                 moveEvent.clientX, moveEvent.clientY,
                 this._preview.root.getBoundingClientRect());
-            if (!anchor)
+            if (!anchor || !startPointer)
                 return;
-            const snapped = snapAnchor(anchor.x, anchor.y);
+            // Keep the grab offset: the anchor follows the pointer DELTA
+            // from the grab point instead of teleporting to the pointer.
+            const snapped = snapAnchor(
+                startEntry.x + (anchor.x - startPointer.x),
+                startEntry.y + (anchor.y - startPointer.y));
             last = { x: snapped.x, y: snapped.y };
 
             const styles = computeAnchorStyles(snapped.x, snapped.y,
@@ -368,7 +385,8 @@ export class LiveStageView {
             finished = true;
             cleanup();
             hideGuides();
-            this.onDragEnd(personId, entry.spriteId, last.x, last.y);
+            if (moved)
+                this.onDragEnd(personId, entry.spriteId, last.x, last.y);
         };
 
         window.addEventListener('pointermove', onMove);
