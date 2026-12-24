@@ -29,6 +29,11 @@
     flex-wrap: wrap;
 }
 
+.editor-controls button {
+    min-height: 36px;
+    padding: 6px 14px;
+}
+
 .status-bar {
     padding: 10px 14px;
     border-radius: 6px;
@@ -659,4 +664,29 @@
 
 [data-live-edit]:hover {
     outline: 1px dashed #4da3ff;
+}
+
+/* Narrow screens: keep the stage visible while the inspector/timeline
+   scroll under it, and let inspector fields use the full width. */
+@media (max-width: 640px) {
+    .stage-box {
+        position: sticky;
+        top: 8px;
+        z-index: 6;
+        background: #20242b;
+        border-radius: 8px;
+    }
+
+    .stage-inspector .field-row {
+        flex-wrap: wrap;
+    }
+
+    .stage-inspector textarea {
+        flex: 1 1 100%;
+    }
+
+    .stage-inspector input {
+        flex: 1 1 120px;
+        min-width: 0;
+    }
 }
