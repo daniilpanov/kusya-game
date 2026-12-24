@@ -3,6 +3,10 @@
 // destinations / args come out. Anchor coordinates follow
 // js/lib/layout/anchor.js: x 0=left..1=right, y 0=bottom..1=top.
 
+import { parsePersonSprite } from '#/lib/scene/stage-state.js';
+
+export { parsePersonSprite };
+
 export const clamp01 = value => {
     const n = Number(value);
     if (Number.isNaN(n))
@@ -60,23 +64,6 @@ export function pointerToAnchor(clientX, clientY, rect) {
         return null;
 
     return { x, y };
-}
-
-export function parsePersonSprite(value) {
-    if (value === null || value === undefined)
-        return null;
-
-    const str = String(value).trim();
-    if (str === '')
-        return null;
-
-    const dot = str.indexOf('.');
-    const personId = (dot === -1 ? str : str.slice(0, dot)).trim();
-    if (personId === '')
-        return null;
-
-    const sprite = dot === -1 ? '' : str.slice(dot + 1).trim();
-    return { personId, spriteId: sprite === '' ? 'default' : sprite };
 }
 
 // Arg index holding the personSprite per action name.
