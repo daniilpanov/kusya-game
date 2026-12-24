@@ -58,6 +58,12 @@ export class ScenesEditor {
         this.$stageToolbarPersons = document.getElementById('stagePersonPalette');
         this.$stageInspector = document.getElementById('stageInspector');
         this.$stageTimeline = document.getElementById('stageTimeline');
+        this.$stageGraphToggleBtn = document.getElementById('stageGraphToggleBtn');
+        this.$stageGraphPanel = document.getElementById('stageGraphPanel');
+        this.$stageGraphCloseBtn = document.getElementById('stageGraphCloseBtn');
+        this.$stageGraphFitBtn = document.getElementById('stageGraphFitBtn');
+        this.$panelFlowCanvas = document.getElementById('panelFlowCanvas');
+        this.$panelFlowInfo = document.getElementById('panelFlowInfo');
         this.mode = 'cards';
         this.stageCursor = { groupIndex: 0, actionIndex: -1 };
         this._undoStack = [];
@@ -85,6 +91,7 @@ export class ScenesEditor {
             onHidePerson: personId => this.onStageHidePerson(personId),
             onApplyOverlayEdit: (source, patch) => this.onStageApplyOverlayEdit(source, patch),
             onChangePersonSprite: (personId, sprite) => this.onStageChangePersonSprite(personId, sprite),
+            onOpenGraphEdge: (g, a) => this.openStageGraphEdge(g, a),
             onStatus: message => this.setStatus(message),
         });
 
@@ -106,6 +113,34 @@ export class ScenesEditor {
             onRetargetEdge: (edge, newTarget) => this.retargetEdge(edge, newTarget),
             onStatusMessage: message => this.setStatus(message),
         });
+
+        // Graph panel inside the stage: node selection drives the
+        // stage cursor and opening a group stays in stage mode.
+        this.panelFlowView = new FlowGraphView({
+            canvas: this.$panelFlowCanvas,
+            info: this.$panelFlowInfo,
+            getData: () => this.currentFlowData(),
+            onSelectGroup: key => this.selectGroupFromGraph(key),
+            onOpenGroup: key => {
+                const index = this.ast?.groups.findIndex(group => String(group.key) === key);
+                if (index === undefined || index === -1) return;
+                this.stageCursor = {
+                    groupIndex: index,
+                    actionIndex: this.ast.groups[index].actions.length ? 0 : -1,
+                };
+                this.selectedGroupIdx = index;
+                this.renderGroups();
+                this.renderActions();
+                this.stageView.render();
+                this.panelFlowView.setActiveGroup(key);
+            },
+            onCreateGoto: (src, dst) => this.createGotoFromGraph(src, dst),
+            onCreateIf: (src, dst, condition) => this.createIfFromGraph(src, dst, condition),
+            onDeleteEdgeAction: edge => this.deleteEdgeAction(edge),
+            onEditEdgeCondition: (edge, condition) => this.editEdgeCondition(edge, condition),
+            onRetargetEdge: (edge, newTarget) => this.retargetEdge(edge, newTarget),
+            onStatusMessage: message => this.setStatus(message),
+        });
     }
 
     async init() {
@@ -119,6 +154,12 @@ export class ScenesEditor {
         this.bindPaletteDropTargets();
         this.renderPalette();
         this.flowView.start();
+        this.panelFlowView.start();
+
+        this.$stageGraphToggleBtn.addEventListener('click', () => this.toggleStageGraph());
+        this.$stageGraphCloseBtn.addEventListener('click', () => this.toggleStageGraph(false));
+        this.$stageGraphFitBtn.addEventListener('click', () =>
+            this.panelFlowView.fitToKey(this.currentFlowData()?.selectedGroupKey));
 
         this.$flowToggleBtn.addEventListener('click', () =>
             this.setMode(this.mode === 'graph' ? 'cards' : 'graph'));
@@ -192,6 +233,10 @@ export class ScenesEditor {
         this._undoStack = [];
         this._redoStack = [];
         this.stageView.selectedPersonId = null;
+        this.$stageGraphPanel.classList.add('hidden');
+        this.$stageWrap.classList.remove('graph-open');
+        this.$stageGraphToggleBtn.classList.remove('active');
+        this.panelFlowView.hide();
         this.$sceneSelect.innerHTML = '<option value="">Сначала выберите игру</option>';
         this.$sceneSelect.disabled = true;
         this.$exportBtn.disabled = true;
@@ -405,6 +450,38 @@ export class ScenesEditor {
         this.renderGroups();
         this.renderActions();
         this.stageView.render();
+        const key = this.ast?.groups[groupIndex]?.key;
+        if (key !== undefined) {
+            this.flowView.setActiveGroup(key);
+            this.panelFlowView.setActiveGroup(key);
+        }
+    }
+
+    toggleStageGraph(open = this.$stageGraphPanel.classList.contains('hidden')) {
+        this.$stageGraphPanel.classList.toggle('hidden', !open);
+        this.$stageWrap.classList.toggle('graph-open', open);
+        this.$stageGraphToggleBtn.classList.toggle('active', open);
+        if (open) {
+            this.panelFlowView.show(`${this.game.resource}|${this.sceneFileName}`);
+            requestAnimationFrame(() =>
+                this.panelFlowView.fitToKey(this.currentFlowData()?.selectedGroupKey));
+            // Mobile: the panel is a bottom sheet — bring the (sticky)
+            // stage to the top so both stay visible at once.
+            if (window.matchMedia('(max-width: 900px)').matches)
+                this.$stageBox.scrollIntoView({ block: 'start' });
+        } else {
+            this.panelFlowView.hide();
+        }
+    }
+
+    openStageGraphEdge(groupIndex, actionIndex) {
+        if (this.$stageGraphPanel.classList.contains('hidden'))
+            this.toggleStageGraph(true);
+        requestAnimationFrame(() => {
+            this.panelFlowView.fitToKey(this.ast?.groups[groupIndex]?.key);
+            if (!this.panelFlowView.selectEdgeBySourceAction(groupIndex, actionIndex))
+                this.setStatus('Переход для этого действия не найден в графе', 'error');
+        });
     }
 
     onStageDragEnd(personId, spriteId, x, y) {
@@ -563,6 +640,18 @@ export class ScenesEditor {
         [...this.$groupsList.children].forEach((el, i) =>
             el.classList.toggle('selected', i === index));
         this.$currentGroupKey.textContent = this.ast.groups[index].key;
+
+        // In stage mode the graph is docked next to the scene: clicking a
+        // node moves the stage cursor there so the scene follows along.
+        if (this.mode === 'stage') {
+            this.stageCursor = {
+                groupIndex: index,
+                actionIndex: this.ast.groups[index].actions.length ? 0 : -1,
+            };
+            this.stageView.render();
+        }
+        this.flowView.setActiveGroup(key);
+        this.panelFlowView.setActiveGroup(key);
     }
 
     openGroupFromGraph(key) {
@@ -747,6 +836,7 @@ export class ScenesEditor {
         });
 
         this.flowView.syncIfVisible();
+        this.panelFlowView.syncIfVisible();
     }
 
     renderActions() {

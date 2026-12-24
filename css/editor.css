@@ -796,8 +796,8 @@
     border-color: #efb9b9;
 }
 
-/* Condition labels on if-wires */
-#flowCanvas .flow-edge-label {
+/* Condition labels on if-wires (both full-mode and docked panel canvases) */
+.flow-edge-label {
     position: absolute;
     transform: translate(-50%, -50%);
     max-width: 220px;
@@ -811,6 +811,109 @@
     font-size: 11px;
     font-family: monospace;
     padding: 1px 7px;
-    pointer-events: none;
+    pointer-events: auto;
     z-index: 4;
+}
+
+/* ===== Docked flow graph panel (stage mode) ===== */
+
+.stage-graph-panel {
+    display: flex;
+    flex-direction: column;
+    border: 1px solid #d0d4da;
+    border-radius: 8px;
+    overflow: hidden;
+    background: #f4f6f9;
+    min-height: 430px;
+}
+
+.stage-graph-head {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    padding: 6px 10px;
+    background: #eef1f5;
+    border-bottom: 1px solid #d0d4da;
+    font-size: 13px;
+    font-weight: 600;
+}
+
+.stage-graph-head span {
+    margin-right: auto;
+}
+
+#panelFlowCanvas {
+    position: relative;
+    flex: 1;
+    min-height: 240px;
+}
+
+.stage-wrap.graph-open .stage-main {
+    grid-template-columns: 1fr 280px minmax(330px, 430px);
+}
+
+#stageGraphToggleBtn.active {
+    background: #4a7bd0;
+    border-color: #4a7bd0;
+    color: #fff;
+}
+
+.drawflow-node.flow-active .flow-node {
+    outline: 3px solid #4a7bd0;
+    outline-offset: 1px;
+}
+
+.flow-info {
+    flex-wrap: wrap;
+    row-gap: 6px;
+}
+
+.flow-condition-input {
+    min-width: 150px;
+}
+
+.flow-target-select {
+    max-width: 130px;
+}
+
+.flow-info-error {
+    color: #b02a2a;
+    font-weight: 600;
+}
+
+.flow-node-edge-row {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+}
+
+.stage-chip .edge-badge {
+    background: #eef1f5;
+    border: 1px solid #b9c2cf;
+    border-radius: 999px;
+    padding: 0 6px;
+    margin-left: 6px;
+    font-size: 11px;
+    cursor: pointer;
+    white-space: nowrap;
+}
+
+.stage-chip.has-edge {
+    border-color: #8fb4e8;
+}
+
+@media (max-width: 900px) {
+    .stage-wrap.graph-open .stage-main {
+        grid-template-columns: 1fr;
+    }
+
+    .stage-graph-panel {
+        position: fixed;
+        left: 8px;
+        right: 8px;
+        bottom: 8px;
+        height: 55vh;
+        z-index: 40;
+        box-shadow: 0 8px 30px rgba(0, 0, 0, 0.35);
+    }
 }
