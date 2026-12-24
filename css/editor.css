@@ -307,7 +307,11 @@
     padding: 16px 4px;
 }
 
-/* ===== Stage preview (adapters) ===== */
+.hidden {
+    display: none !important;
+}
+
+/* ===== Stage preview ===== */
 
 .stage-preview {
     position: relative;
