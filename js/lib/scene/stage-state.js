@@ -15,7 +15,7 @@ export function parsePersonSprite(value) {
 }
 
 export function createStageState() {
-    return { background: null, persons: {}, overlay: null };
+    return { background: null, persons: {}, overlay: null, overlaySource: null, backgroundSource: null };
 }
 
 export function cloneStageState(state) {
@@ -219,15 +219,27 @@ export function applyActionToStage(state, action, context = {}) {
     return state;
 }
 
+const OVERLAY_ACTIONS = new Set(['showPhrase', 'showPhrasePerson', 'showChoice', 'showChoicePerson', 'showTitle']);
+
 export function buildStageSnapshot(groups, cursor, context = {}) {
     const state = createStageState();
     const list = groups ?? [];
 
+    // Track which action produced the current overlay/background so the
+    // live editor can edit that action in place (inline overlay editing,
+    // smart background replacement) instead of guessing by cursor.
+    const applyTracked = (action, groupIndex, actionIndex) => {
+        applyActionToStage(state, action, context);
+        if (OVERLAY_ACTIONS.has(action?.name))
+            state.overlaySource = { groupIndex, actionIndex };
+        if (action?.name === 'setBackground')
+            state.backgroundSource = { groupIndex, actionIndex };
+    };
+
     if (!cursor) {
-        for (const group of list) {
-            for (const action of group?.actions ?? [])
-                applyActionToStage(state, action, context);
-        }
+        list.forEach((group, gi) => {
+            (group?.actions ?? []).forEach((action, ai) => applyTracked(action, gi, ai));
+        });
         return cloneStageState(state);
     }
 
@@ -237,7 +249,7 @@ export function buildStageSnapshot(groups, cursor, context = {}) {
         const actions = group?.actions ?? [];
         const limit = gi === groupIndex ? actionIndex : actions.length - 1;
         for (let ai = 0; ai <= limit && ai < actions.length; ai++)
-            applyActionToStage(state, actions[ai], context);
+            applyTracked(actions[ai], gi, ai);
     }
 
     return cloneStageState(state);
