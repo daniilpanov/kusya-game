@@ -8,16 +8,41 @@
     display: grid;
     align-content: center;
     justify-content: center;
+    justify-items: center;
     color: aqua;
     font-size: xxx-large;
     font-family: "Comic Sans MS", "Comic Sans", cursive;
+    text-align: center;
 }
 .ng--text {
     background-color: white;
     color: black;
 }
+.ng--choices-author {
+    font-size: 24px;
+    color: white;
+}
+
+.ng--choices-text {
+    font-size: 28px;
+    color: white;
+    margin-bottom: 16px;
+}
+
+.ng--choice-box {
+    display: flex;
+    flex-direction: column;
+    gap: 12px;
+    align-items: center;
+}
+
 .ng--choice-box button {
     background-color: darkred;
     color: white;
-    border-radius: 1rem;
+    border-radius: 999px;
+    border: none;
+    min-width: 320px;
+    padding: 14px 28px;
+    font-size: 22px;
+    cursor: pointer;
 }
