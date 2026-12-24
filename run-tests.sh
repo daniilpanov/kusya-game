@@ -52,6 +52,11 @@ echo "Running js/lib/layout/anchor.test.js..."
 node js/lib/layout/anchor.test.js
 echo -e "${GREEN}✓ anchor tests passed!${NC}"
 
+echo -e "${YELLOW}Running drag-binding tests...${NC}"
+echo "Running js/lib/scene/drag-binding.test.js..."
+node js/lib/scene/drag-binding.test.js
+echo -e "${GREEN}✓ drag-binding tests passed!${NC}"
+
 echo -e "${YELLOW}Running expressions tests...${NC}"
 echo "Running js/lib/expressions/expressions.test.js..."
 node js/lib/expressions/expressions.test.js
