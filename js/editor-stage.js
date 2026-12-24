@@ -444,8 +444,18 @@ export class LiveStageView {
             : el.offsetTop;
         widget.style.left = `${Math.max(0, left)}px`;
         widget.style.top = `${Math.max(0, top)}px`;
-        widget.style.width = `${Math.max(elRect.width / (scale || 1) || el.offsetWidth, 200)}px`;
-        widget.style.height = `${Math.max(elRect.height / (scale || 1) || el.offsetHeight, 40)}px`;
+        // Compensate the stage scale: the widget lives inside the scaled
+        // 1280x720 root, so on a narrow screen (scale ~0.25) a design-size
+        // box would render ~10px tall with ~4px text. Size it in VISUAL px
+        // (min 280x44, font 16px) converted back to design coordinates.
+        const safeScale = scale || 1;
+        const minW = 280 / safeScale;
+        const minH = (isTextarea ? 72 : 44) / safeScale;
+        widget.style.width = `${Math.min(
+            Math.max(elRect.width / safeScale || el.offsetWidth, minW),
+            Math.max(STAGE_WIDTH - Math.max(0, left), minW))}px`;
+        widget.style.height = `${Math.max(elRect.height / safeScale || el.offsetHeight, minH)}px`;
+        widget.style.fontSize = `${16 / safeScale}px`;
 
         root.appendChild(widget);
         el.style.visibility = 'hidden';
