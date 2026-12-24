@@ -16,7 +16,6 @@ export class Game {
 
     currentSceneKeyIndex = undefined;
     activePersons = [];
-    activeTitleTimeoutId = undefined;
     needClickButton = false;
 
     stats = undefined;
@@ -216,10 +215,7 @@ export class Game {
         this._interruptActiveBackgroundProcesses();
         this.needClickButton = false;
 
-        if (this.activeTitleTimeoutId !== undefined) {
-            this.templateWrappers.sceneTitle?.classList.add("inactive");
-            this.activeTitleTimeoutId = undefined;
-        }
+        this.templateWrappers.sceneTitle?.classList.add("inactive");
     }
 
     doActionsGroupByKey(key) {
