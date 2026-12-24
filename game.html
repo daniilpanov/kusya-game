@@ -115,11 +115,15 @@
         if (isButtonClicked && (ev.target.id === "menuBtn" || !ev.target.closest(".game-container")))
             return;
 
-        if (isButtonClicked)
+        if (isButtonClicked) {
+            const choiceId = ev.target.closest?.('[data-choice-variant]')?.dataset.choiceId ?? ev.target.getAttribute("data-bs-event-choice-id");
+            const choiceVariant = ev.target.closest?.('[data-choice-variant]')?.dataset.choiceVariant ?? ev.target.getAttribute("data-bs-event-choice-variant");
+
             game.tryDoNextActionsGroup(true, {
-                eventChoiceId: ev.target.getAttribute("data-bs-event-choice-id"),
-                eventChoiceVariant: ev.target.getAttribute("data-bs-event-choice-variant"),
+                eventChoiceId: choiceId,
+                eventChoiceVariant: choiceVariant,
             });
+        }
         else
             game.tryDoNextActionsGroup(false);
     });

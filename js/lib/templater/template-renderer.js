@@ -37,7 +37,9 @@ export class TemplateRenderer {
 
         this.templateElement = null;
         this.templateContent = null;
-        this.legacyRoot = root?.firstElementChild?.cloneNode(true) ?? null;
+        // root may be a Document (legacy root lives under <body>) or an Element
+        const legacyBase = root?.querySelector?.('body') ?? root;
+        this.legacyRoot = legacyBase?.firstElementChild?.cloneNode(true) ?? null;
     }
 
     render(data = {}) {
