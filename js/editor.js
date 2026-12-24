@@ -102,6 +102,8 @@ export class ScenesEditor {
             onCreateGoto: (src, dst) => this.createGotoFromGraph(src, dst),
             onCreateIf: (src, dst, condition) => this.createIfFromGraph(src, dst, condition),
             onDeleteEdgeAction: edge => this.deleteEdgeAction(edge),
+            onEditEdgeCondition: (edge, condition) => this.editEdgeCondition(edge, condition),
+            onRetargetEdge: (edge, newTarget) => this.retargetEdge(edge, newTarget),
             onStatusMessage: message => this.setStatus(message),
         });
     }
@@ -539,6 +541,8 @@ export class ScenesEditor {
         if (!this.ast || !this.descriptor) return null;
         return {
             groups: this.ast.groups,
+            sceneKeys: Object.keys(this.descriptor.scenes ?? {}),
+            selectedGroupKey: this.ast.groups[this.stageCursor.groupIndex]?.key ?? null,
             graph: buildFlowGraph({
                 groups: this.ast.groups,
                 sceneKeys: Object.keys(this.descriptor.scenes ?? {}),
@@ -596,10 +600,44 @@ export class ScenesEditor {
         if (index === -1)
             return this.setStatus('Действие перехода не найдено в группе', 'error');
 
+        this.pushHistory();
         removeAction(group, index);
         this.renderGroups();
         this.renderActions();
         this.setStatus(`Переход из [${group.key}] удалён`);
+    }
+
+    editEdgeCondition(edge, condition) {
+        const group = this.ast?.groups[edge.from];
+        if (!group) return;
+
+        const index = resolveEdgeAction(group, edge);
+        if (index === -1 || group.actions[index].name !== 'if')
+            return this.setStatus('Действие перехода не найдено в группе', 'error');
+
+        this.pushHistory();
+        group.actions[index].args[0] = condition;
+        this.renderGroups();
+        this.renderActions();
+        if (this.mode === 'stage') this.stageView.render();
+        this.setStatus(`Условие перехода из [${group.key}]: ${condition}`);
+    }
+
+    retargetEdge(edge, newTarget) {
+        const group = this.ast?.groups[edge.from];
+        if (!group) return;
+
+        const index = resolveEdgeAction(group, edge);
+        if (index === -1)
+            return this.setStatus('Действие перехода не найдено в группе', 'error');
+
+        this.pushHistory();
+        const args = group.actions[index].args;
+        args[args.length - 1] = newTarget;
+        this.renderGroups();
+        this.renderActions();
+        if (this.mode === 'stage') this.stageView.render();
+        this.setStatus(`Переход из [${group.key}] теперь в [${newTarget}]`);
     }
 
     addAction() {
