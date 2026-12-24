@@ -437,6 +437,27 @@ export class FlowGraphView {
             `translate(${editor.canvas_x}px, ${editor.canvas_y}px) scale(${scale})`;
     }
 
+    // Center one node at a readable scale (docked panel: fitting ALL
+    // groups would shrink them to dots — show the cursor's neighbourhood
+    // and let the user pan from there).
+    fitToKey(key) {
+        if (!this.editor || !this.$canvas.clientWidth)
+            return;
+        const nodeId = this.nodeKeyToId.get(String(key));
+        const el = nodeId !== undefined ? document.getElementById(`node-${nodeId}`) : null;
+        if (!el)
+            return this.fit();
+
+        const scale = Math.min(1, (this.$canvas.clientWidth - 32) / Math.max(el.offsetWidth, 1));
+        const editor = this.editor;
+        editor.zoom = scale;
+        editor.zoom_last_value = scale;
+        editor.canvas_x = this.$canvas.clientWidth / 2 - (el.offsetLeft + el.offsetWidth / 2) * scale;
+        editor.canvas_y = this.$canvas.clientHeight / 2 - (el.offsetTop + el.offsetHeight / 2) * scale;
+        editor.precanvas.style.transform =
+            `translate(${editor.canvas_x}px, ${editor.canvas_y}px) scale(${scale})`;
+    }
+
     // Open the inspector for the edge produced by a specific source action
     // (timeline transition badges call this).
     selectEdgeBySourceAction(groupIndex, actionIndex) {

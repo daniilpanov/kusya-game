@@ -25,6 +25,7 @@ export class LiveStageView {
         onHidePerson = () => {},
         onApplyOverlayEdit = () => {},
         onChangePersonSprite = () => {},
+        onOpenGraphEdge = () => {},
         onStatus = () => {},
     }) {
         this.els = els;
@@ -36,6 +37,7 @@ export class LiveStageView {
         this.onHidePerson = onHidePerson;
         this.onApplyOverlayEdit = onApplyOverlayEdit;
         this.onChangePersonSprite = onChangePersonSprite;
+        this.onOpenGraphEdge = onOpenGraphEdge;
         this.onStatus = onStatus;
 
         this.visible = false;
@@ -611,7 +613,32 @@ export class LiveStageView {
                         ? ' active' : '');
                 const title = describeAction(action.name)?.title ?? action.name;
                 chip.textContent = `${actionIndex + 1}. ${title}`;
-                chip.title = action.name;
+
+                let badgeText = null;
+                if (action.name === 'goto')
+                    badgeText = `→[${action.args?.[0]}]`;
+                else if (action.name === 'if')
+                    badgeText = `if→[${action.args?.[1]}]`;
+                else if (action.name === 'gotoScene')
+                    badgeText = `→"${action.args?.[0]}"`;
+                else if (action.name === 'gotoNextScene')
+                    badgeText = '→след. сцена';
+
+                chip.title = badgeText
+                    ? `${action.name} ${badgeText} — кликните бейдж, чтобы открыть граф`
+                    : action.name;
+                if (badgeText) {
+                    chip.classList.add('has-edge');
+                    const badge = document.createElement('span');
+                    badge.className = 'edge-badge';
+                    badge.textContent = badgeText;
+                    badge.title = 'Открыть граф перехода';
+                    badge.addEventListener('click', event => {
+                        event.stopPropagation();
+                        this.onOpenGraphEdge(groupIndex, actionIndex);
+                    });
+                    chip.appendChild(badge);
+                }
                 chip.addEventListener('click', () =>
                     this.onCursorChange(groupIndex, actionIndex));
                 wrap.appendChild(chip);

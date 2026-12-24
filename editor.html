@@ -71,10 +71,20 @@
                 <span class="field-label">Персонажи (клик или перетащите на сцену):</span>
                 <div id="stagePersonPalette" class="stage-palette"></div>
             </div>
+            <button id="stageGraphToggleBtn" type="button" title="Граф переходов рядом со сценой">⬡ Граф</button>
         </div>
         <div class="stage-main">
             <div id="stageBox" class="stage-box"></div>
             <aside id="stageInspector" class="stage-inspector"></aside>
+            <aside id="stageGraphPanel" class="stage-graph-panel hidden">
+                <div class="stage-graph-head">
+                    <span>⬡ Граф переходов</span>
+                    <button id="stageGraphFitBtn" type="button" title="Вписать граф">⊡</button>
+                    <button id="stageGraphCloseBtn" type="button" title="Закрыть граф">✕</button>
+                </div>
+                <div id="panelFlowInfo" class="flow-info hidden"></div>
+                <div id="panelFlowCanvas" tabindex="0"></div>
+            </aside>
         </div>
         <div id="stageTimeline" class="stage-timeline"></div>
     </div>
