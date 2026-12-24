@@ -3,6 +3,7 @@
 // Geometry comes from js/lib/layout/anchor.js — the same math the runtime uses.
 
 import { computeAnchorStyles } from '#/lib/layout/anchor.js';
+import { parsePersonSprite } from '#/lib/scene/drag-binding.js';
 import { Utils } from '#/utils.js';
 
 const templateCache = new Map(); // url -> parsed template body element
@@ -28,6 +29,22 @@ async function fetchStyleText(url) {
     }
     return styleCache.get(url);
 }
+
+// v2 template slots: fill [data-slot="..."] elements from the same data map
+// as the legacy [data-bs-injection-key] fill (slots absent from the map are
+// left untouched, e.g. choice variant values filled per clone).
+const fillSlotValues = (container, values) => {
+    if (!container || !values)
+        return;
+    for (const el of container.querySelectorAll('[data-slot]')) {
+        const slot = el.getAttribute('data-slot');
+        if (!Object.hasOwn(values, slot))
+            continue;
+        if (slot === 'text')
+            el.removeAttribute('data-bs-injection-type');
+        el.textContent = values[slot] ?? '';
+    }
+};
 
 export async function createStagePreview(context, { width = 560 } = {}) {
     const height = Math.round(width * 9 / 16);
@@ -71,6 +88,18 @@ export async function createStagePreview(context, { width = 560 } = {}) {
         choicesBox.classList.toggle('active', !isActive);
     };
 
+    // live-snapshot overlay tagging: data-live-overlay on the stage root
+    // (root.dataset.liveOverlay) plus 'live-overlay-active' on the container
+    const overlayContainers = { dialog: dialogue, choice: choicesBox, title: sceneTitle };
+    const setLiveOverlay = kind => {
+        if (kind)
+            root.dataset.liveOverlay = kind;
+        else
+            delete root.dataset.liveOverlay;
+        for (const [name, el] of Object.entries(overlayContainers))
+            el.classList.toggle('live-overlay-active', name === kind);
+    };
+
     const stage = {
         root,
 
@@ -103,6 +132,34 @@ export async function createStagePreview(context, { width = 560 } = {}) {
             characters.appendChild(img);
         },
 
+        // Multi-person rendering for live snapshots: replaces the sprite
+        // layer only (background/dialog untouched), one img per visible
+        // person in array order. Legacy showSprite keeps clearing-all.
+        showPersons(persons) {
+            characters.innerHTML = '';
+            for (const person of persons ?? []) {
+                if (!person || person.visible === false)
+                    continue;
+
+                const img = document.createElement('img');
+                img.className = 'character live-sprite';
+                if (person.personId != null)
+                    img.dataset.personId = person.personId;
+                if (person.spriteId != null)
+                    img.dataset.spriteId = person.spriteId;
+                if (person.url)
+                    img.src = person.url;
+
+                const styles = computeAnchorStyles(person.x ?? 0.5, person.y ?? 0.5, { width, height });
+                if (styles)
+                    Object.assign(img.style, styles);
+                img.style.touchAction = 'none';
+                img.draggable = false;
+
+                characters.appendChild(img);
+            }
+        },
+
         async showDialog({ author, text }) {
             if (!dialogTemplateURL)
                 return;
@@ -124,6 +181,8 @@ export async function createStagePreview(context, { width = 560 } = {}) {
                     el.textContent = text ?? '';
                 }
             }
+
+            fillSlotValues(dialogue, { author: author ?? '', text: text ?? '' });
         },
 
         async showChoices({ author, text, choices }) {
@@ -146,6 +205,48 @@ export async function createStagePreview(context, { width = 560 } = {}) {
                     el.textContent = author ?? '';
                 if (key === 'text')
                     el.textContent = text ?? '';
+            }
+
+            fillSlotValues(choicesBox, {
+                author: author ?? '',
+                text: text ?? '',
+                question: text ?? '',
+            });
+
+            // v2 choices: [data-slot="items"] holds a per-variant prototype
+            // ([data-item-template] or its first element child), cloned per
+            // variant. Without it the legacy path below runs unchanged.
+            const items = choicesBox.querySelector('[data-slot="items"]');
+            if (items) {
+                const prototype = items.querySelector('[data-item-template]') ?? items.firstElementChild;
+                if (!prototype)
+                    return;
+
+                items.innerHTML = '';
+                for (const variant of choices ?? []) {
+                    const clone = prototype.cloneNode(true);
+                    for (const el of [clone, ...clone.querySelectorAll('[data-item-template], [data-bs-injection-callback-id]')]) {
+                        el.removeAttribute('data-item-template');
+                        el.removeAttribute('data-bs-injection-callback-id');
+                    }
+
+                    if (clone.getAttribute('data-slot') === 'value') {
+                        clone.textContent = variant;
+                    } else {
+                        const valueEls = clone.querySelectorAll('[data-slot="value"]');
+                        if (valueEls.length)
+                            valueEls.forEach(el => { el.textContent = variant; });
+                        else if (clone.children.length === 0)
+                            clone.textContent = variant;
+                    }
+
+                    clone.dataset.choiceVariant = variant;
+                    clone.addEventListener('click', () =>
+                        [...items.children].forEach(child =>
+                            child.classList.toggle('picked', child === clone)));
+                    items.appendChild(clone);
+                }
+                return;
             }
 
             if (!box || !variantTemplate)
@@ -181,6 +282,8 @@ export async function createStagePreview(context, { width = 560 } = {}) {
             for (const el of sceneTitle.querySelectorAll('[data-bs-injection-key]'))
                 if (el.getAttribute('data-bs-injection-key') === 'title')
                     el.textContent = title ?? '';
+
+            fillSlotValues(sceneTitle, { title: title ?? '' });
         },
 
         hideTitle() {
@@ -190,6 +293,59 @@ export async function createStagePreview(context, { width = 560 } = {}) {
         hideChoices() {
             choicesBox.innerHTML = '';
             activateDialog(true);
+        },
+
+        // Render a live stage snapshot produced by the stage-state reducer:
+        // state = { background, persons: {id: {spriteId,x,y,visible}}, overlay }
+        // resolve = { backgroundUrl(key), spriteUrl(personId,spriteId), personName(personId) }
+        // Resolves when the (async template) overlay has been rendered.
+        async renderSnapshot(state, resolve) {
+            const snapshot = state ?? {};
+            const resolvers = resolve ?? {};
+
+            this.setBackground(resolvers.backgroundUrl?.(snapshot.background) ?? null);
+
+            this.showPersons(Object.entries(snapshot.persons ?? {}).map(([personId, person]) => {
+                const spriteId = person?.spriteId ?? 'default';
+                return {
+                    personId,
+                    spriteId,
+                    url: resolvers.spriteUrl?.(personId, spriteId) ?? null,
+                    x: person?.x ?? 0.5,
+                    y: person?.y ?? 0.5,
+                    visible: person?.visible,
+                };
+            }));
+
+            const overlay = snapshot.overlay ?? null;
+            const personNameOf = personSprite => {
+                const parsed = parsePersonSprite(personSprite);
+                return parsed ? resolvers.personName?.(parsed.personId) : undefined;
+            };
+
+            if (overlay?.kind === 'dialog') {
+                setLiveOverlay('dialog');
+                this.hideChoices();
+                this.hideTitle();
+                const author = overlay.author ?? personNameOf(overlay.personSprite) ?? '';
+                await this.showDialog({ author, text: overlay.text ?? '' });
+            } else if (overlay?.kind === 'choice') {
+                setLiveOverlay('choice');
+                this.hideDialog();
+                this.hideTitle();
+                const author = overlay.author || personNameOf(overlay.personSprite) || '...';
+                await this.showChoices({ author, text: overlay.text ?? '', choices: overlay.choices ?? [] });
+            } else if (overlay?.kind === 'title') {
+                setLiveOverlay('title');
+                this.hideDialog();
+                this.hideChoices();
+                await this.showTitle(overlay.title ?? overlay.text ?? '');
+            } else {
+                setLiveOverlay(null);
+                this.hideDialog();
+                this.hideChoices();
+                this.hideTitle();
+            }
         },
     };
 
