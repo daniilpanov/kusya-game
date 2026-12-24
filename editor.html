@@ -26,6 +26,7 @@
             </select>
             <button id="exportBtn" disabled>Скачать .act</button>
             <button id="saveBtn" disabled title="Перезаписать файл сцены на сервере">Сохранить на сервер</button>
+            <button id="stageToggleBtn" disabled title="Живой редактор сцены">🎬 Сцена</button>
         </div>
     </header>
 
@@ -52,6 +53,24 @@
             <div id="actionsList"></div>
         </section>
     </main>
+    <div id="stageWrap" class="stage-wrap hidden">
+        <div class="stage-toolbar">
+            <div class="stage-toolbar-group">
+                <span class="field-label">Фон:</span>
+                <div id="stageBgPalette" class="stage-palette"></div>
+            </div>
+            <div class="stage-toolbar-group">
+                <span class="field-label">Персонажи (клик или перетащите на сцену):</span>
+                <div id="stagePersonPalette" class="stage-palette"></div>
+            </div>
+        </div>
+        <div class="stage-main">
+            <div id="stageBox" class="stage-box"></div>
+            <aside id="stageInspector" class="stage-inspector"></aside>
+        </div>
+        <div id="stageTimeline" class="stage-timeline"></div>
+    </div>
+>>>>>>> 4a56de1 (editor: live stage view with timeline, drag and inline editing)
 </div>
 
 <script type="importmap">
