@@ -29,6 +29,7 @@
             <button id="exportBtn" disabled>Скачать .act</button>
             <button id="saveBtn" disabled title="Перезаписать файл сцены на сервере">Сохранить на сервер</button>
             <button id="flowToggleBtn" disabled title="Переключить режим: карточки / граф переходов">⬡ Граф</button>
+            <button id="stageToggleBtn" disabled title="Живой редактор сцены">🎬 Сцена</button>
         </div>
     </header>
 
@@ -59,6 +60,24 @@
     <div id="flowWrap" class="flow-wrap hidden">
         <div id="flowInfo" class="flow-info hidden"></div>
         <div id="flowCanvas" tabindex="0"></div>
+    </div>
+
+    <div id="stageWrap" class="stage-wrap hidden">
+        <div class="stage-toolbar">
+            <div class="stage-toolbar-group">
+                <span class="field-label">Фон:</span>
+                <div id="stageBgPalette" class="stage-palette"></div>
+            </div>
+            <div class="stage-toolbar-group">
+                <span class="field-label">Персонажи (клик или перетащите на сцену):</span>
+                <div id="stagePersonPalette" class="stage-palette"></div>
+            </div>
+        </div>
+        <div class="stage-main">
+            <div id="stageBox" class="stage-box"></div>
+            <aside id="stageInspector" class="stage-inspector"></aside>
+        </div>
+        <div id="stageTimeline" class="stage-timeline"></div>
     </div>
 </div>
 
