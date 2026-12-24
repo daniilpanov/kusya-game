@@ -556,7 +556,20 @@ export class LiveStageView {
                     JSON.stringify({ type: 'person', personSprite }));
                 event.dataTransfer.effectAllowed = 'copy';
             });
-            btn.addEventListener('click', () => this.onInsertPerson(personSprite, 0.5, 0.5));
+            btn.addEventListener('click', () => {
+                // Already on stage at the cursor: select it instead of
+                // inserting a duplicate showPersonSprite that teleports it
+                // to the center. Hidden/absent persons get inserted.
+                if (snapshot?.persons?.[person.id]?.visible) {
+                    this.selectedPersonId = person.id;
+                    this._markSelectedSprite();
+                    const { editorContext, ast } = this.getData?.() ?? {};
+                    if (editorContext && snapshot)
+                        this._renderInspector(snapshot, editorContext, ast);
+                    return;
+                }
+                this.onInsertPerson(personSprite, 0.5, 0.5);
+            });
             personBox.appendChild(btn);
         }
     }
