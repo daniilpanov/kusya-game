@@ -708,16 +708,52 @@ export class LiveStageView {
             hideBtn.textContent = 'Скрыть персонажа';
             hideBtn.addEventListener('click', () => this.onHidePerson(selectedId));
             box.appendChild(hideBtn);
-            return;
         }
 
-        if (snapshot?.overlaySource) {
-            const { groupIndex, actionIndex } = snapshot.overlaySource;
-            const actionName = ast?.groups?.[groupIndex]?.actions?.[actionIndex]?.name ?? '';
-            hint(`Оверлей: ${actionName} — кликните по тексту на сцене, чтобы редактировать`);
-            return;
-        }
+        // Overlay text fields: fallback for narrow screens where the
+        // inline-on-stage targets are tiny (and a plain way to edit text).
+        const overlay = snapshot?.overlay;
+        if (snapshot?.overlaySource && overlay) {
+            const source = snapshot.overlaySource;
+            const actionName = ast?.groups?.[source.groupIndex]?.actions?.[source.actionIndex]?.name ?? '';
+            const heading = document.createElement('div');
+            heading.className = 'field-label';
+            heading.textContent = `Текст (${actionName}):`;
+            box.appendChild(heading);
 
-        hint('Кликните персонажа на сцене или выберите действие на таймлайне');
+            const addField = (label, value, commit, textarea = false) => {
+                const row = document.createElement('div');
+                row.className = 'field-row';
+                const nameEl = document.createElement('label');
+                nameEl.className = 'field-label';
+                nameEl.textContent = label;
+                const input = document.createElement(textarea ? 'textarea' : 'input');
+                if (!textarea)
+                    input.type = 'text';
+                else
+                    input.rows = 3;
+                input.value = value ?? '';
+                input.addEventListener('change', () => commit(input.value));
+                row.append(nameEl, input);
+                box.appendChild(row);
+            };
+
+            if (overlay.kind === 'dialog') {
+                if (overlay.personSprite)
+                    addField('Автор', overlay.author, value => this.onApplyOverlayEdit(source, { pseudo: value }));
+                addField('Реплика', overlay.text, value => this.onApplyOverlayEdit(source, { text: value }), true);
+            } else if (overlay.kind === 'choice') {
+                addField('Вопрос', overlay.text, value => this.onApplyOverlayEdit(source, { text: value }), true);
+                (overlay.choices ?? []).forEach((choice, index) => {
+                    addField(`Вариант ${index + 1}`, choice, value => this.onApplyOverlayEdit(source, {
+                        choices: (overlay.choices ?? []).map((c, j) => j === index ? value : c),
+                    }));
+                });
+            } else if (overlay.kind === 'title') {
+                addField('Заголовок', overlay.title, value => this.onApplyOverlayEdit(source, { title: value }));
+            }
+        } else if (!entry) {
+            hint('Кликните персонажа на сцене или выберите действие на таймлайне');
+        }
     }
 }
