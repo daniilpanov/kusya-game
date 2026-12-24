@@ -16,6 +16,26 @@ const makeController = (content, actionsHandler, onActionError = undefined) =>
     assert.deepEqual(executed, ['foo', 'bar']);
 }
 
+// --- Actions within a group run sequentially in written order ---
+
+{
+    const events = [];
+    const ctrl = makeController('[0]\nslow()\nfast()', async action => {
+        if (action.name === 'slow') {
+            events.push('slow-start');
+            // In parallel execution, "fast" would run (and finish) during this delay.
+            await new Promise(resolve => setTimeout(resolve, 20));
+            events.push('slow-end');
+        } else {
+            events.push(action.name);
+        }
+    });
+
+    await ctrl.doActionsGroup(0);
+
+    assert.deepEqual(events, ['slow-start', 'slow-end', 'fast']);
+}
+
 // --- Rejected async node does not prevent siblings and is reported with context ---
 
 {
