@@ -210,6 +210,9 @@ export class ScenesEditor {
         this.setStatus(`Сцена "${sceneKey}" загружена`, 'success');
         this.renderGroups();
         this.renderActions();
+        // The live scene is the primary editor surface; cards remain one
+        // click away for non-visual actions (expressions, transitions).
+        this.setMode('stage');
     }
 
     requireAst() {
@@ -295,9 +298,12 @@ export class ScenesEditor {
         this.$stageWrap.classList.toggle('hidden', !stage);
         this.$stageToggleBtn.textContent = stage ? '☰ Карточки' : '🎬 Сцена';
 
-        if (stage)
+        if (stage) {
             this.stageView.show();
-        else
+            // On narrow screens the stage sits below the header/toolbars;
+            // bring it into view instead of leaving the user at the top.
+            this.$stageWrap.scrollIntoView({ block: 'start' });
+        } else
             this.stageView.hide();
     }
 
@@ -394,6 +400,7 @@ export class ScenesEditor {
             [personSprite, false, Number(x), Number(y)]));
         this.stageCursor = { groupIndex: this.stageCursor.groupIndex, actionIndex: pos };
         this._stageRerender();
+        this.setStatus(`Персонаж ${personSprite} добавлен на сцену`);
     }
 
     onStageSetBackground(bgKey) {
@@ -422,10 +429,16 @@ export class ScenesEditor {
         if (!group)
             return this.setStatus('Сначала выберите группу', 'error');
         this.pushHistory();
-        const pos = Math.min(group.actions.length,
-            Math.max(0, this.stageCursor.actionIndex + 1));
+        // Insert BEFORE the cursor action and move the cursor onto the
+        // hidePerson, so the snapshot at the cursor actually hides the
+        // person (inserting after would keep them visible here).
+        const pos = this.stageCursor.actionIndex >= 0
+            ? Math.min(this.stageCursor.actionIndex, group.actions.length)
+            : 0;
         insertAction(group, pos, createAction('hidePerson', [personId]));
+        this.stageCursor = { groupIndex: this.stageCursor.groupIndex, actionIndex: pos };
         this._stageRerender();
+        this.setStatus(`Персонаж ${personId} скрыт`);
     }
 
     onStageChangePersonSprite(personId, newPersonSprite) {
@@ -454,6 +467,7 @@ export class ScenesEditor {
                 this.stageCursor.actionIndex = a + 1;
         }
         this._stageRerender();
+        this.setStatus(`Спрайт персонажа ${personId}: ${newPersonSprite}`);
     }
 
     onStageApplyOverlayEdit(source, patch) {
