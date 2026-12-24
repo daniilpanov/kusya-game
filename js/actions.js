@@ -113,6 +113,7 @@ export const createHandlersMap = () => ({
     },
     _showDialog({ text, author }) {
         this.templateWrappers.choices?.classList.remove("active");
+        this.templateWrappers.sceneTitle?.classList.add("inactive");
         this.templateWrappers.dialog?.classList.add("active");
 
         const interpolated = interpolateText(text, this.expressionsParser);
@@ -130,6 +131,7 @@ export const createHandlersMap = () => ({
     _showChoices({ choiceKey, text, author, choices }) {
         this.needClickButton = true;
         this.templateWrappers.choices?.classList.add("active");
+        this.templateWrappers.sceneTitle?.classList.add("inactive");
         this.templateWrappers.dialog?.classList.remove("active");
 
         if (this.templates.choices?.isV2) {
