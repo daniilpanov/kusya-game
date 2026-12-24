@@ -306,3 +306,357 @@
     color: #999;
     padding: 16px 4px;
 }
+
+.hidden {
+    display: none !important;
+}
+
+/* ===== Stage preview ===== */
+
+.stage-preview {
+    position: relative;
+    overflow: hidden;
+    background: #20242b;
+    border-radius: 8px;
+    touch-action: none;
+    flex-shrink: 0;
+}
+
+.adapter-controls {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+}
+
+.adapter-controls .field-label {
+    width: 90px;
+    display: inline-block;
+}
+
+.adapter-thumb {
+    height: 32px;
+    margin-left: 8px;
+    border: 1px solid #c3c9d2;
+    border-radius: 4px;
+}
+
+.adapter-presets {
+    display: flex;
+    gap: 6px;
+}
+
+.adapter-presets .mini-btn.active {
+    background: #4a7bd0;
+    color: #fff;
+    border-color: #4a7bd0;
+}
+
+.adapter-inline {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+}
+
+.adapter-stage {
+    align-self: center;
+}
+
+.adapter-hint {
+    font-size: 12px;
+    color: #888;
+    margin-bottom: 4px;
+}
+
+.stage-preview .choice-btn.picked {
+    outline: 3px solid #4a7bd0;
+}
+
+.choices-container .ng--choice-box {
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+    align-items: center;
+}
+
+/* Per-game sheets may use viewport units (e.g. .ng--title); keep them inside the box */
+.stage-preview .scene-title > * {
+    max-width: 100% !important;
+    max-height: 100% !important;
+}
+
+/* Background gallery (setBackground adapter) */
+.bg-gallery {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 8px;
+}
+
+.bg-card {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 4px;
+    padding: 6px;
+    border: 2px solid #c3c9d2;
+    border-radius: 8px;
+    background: #fff;
+    cursor: pointer;
+    font-size: 12px;
+}
+
+.bg-card img {
+    width: 96px;
+    height: 54px;
+    object-fit: cover;
+    border-radius: 4px;
+}
+
+.bg-card.active {
+    border-color: #4a7bd0;
+    box-shadow: 0 0 0 2px rgba(74, 123, 208, 0.35);
+}
+
+/* ===== Live stage view ===== */
+
+.stage-wrap {
+    display: grid;
+    grid-template-rows: auto 1fr auto;
+    gap: 12px;
+    border: 1px solid #d0d4da;
+    border-radius: 8px;
+    background: #f4f6f9;
+    padding: 12px;
+}
+
+.stage-toolbar {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+}
+
+.stage-toolbar-group {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    flex-wrap: wrap;
+}
+
+.stage-palette {
+    display: flex;
+    gap: 6px;
+    flex-wrap: wrap;
+    align-items: center;
+}
+
+.stage-palette-btn {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 2px;
+    padding: 4px;
+    border: 2px solid #c3c9d2;
+    border-radius: 6px;
+    background: #fff;
+    cursor: pointer;
+    font-size: 11px;
+    max-width: 96px;
+}
+
+.stage-palette-btn img {
+    width: 72px;
+    height: 40px;
+    object-fit: cover;
+    border-radius: 4px;
+    pointer-events: none;
+}
+
+.stage-palette-btn:hover {
+    border-color: #8db4ec;
+}
+
+.stage-palette-btn.active {
+    border-color: #4a7bd0;
+    box-shadow: 0 0 0 2px rgba(74, 123, 208, 0.35);
+}
+
+.stage-main {
+    display: grid;
+    grid-template-columns: 1fr 280px;
+    gap: 12px;
+    align-items: start;
+}
+
+@media (max-width: 900px) {
+    .stage-main {
+        grid-template-columns: 1fr;
+    }
+}
+
+.stage-box {
+    min-width: 0;
+}
+
+.stage-hint {
+    padding: 40px 16px;
+    text-align: center;
+}
+
+.stage-inspector {
+    border: 1px solid #d0d4da;
+    border-radius: 8px;
+    background: #fff;
+    padding: 10px;
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    min-height: 120px;
+}
+
+.stage-inspector-title {
+    margin: 0;
+    font-size: 15px;
+}
+
+.stage-inspector .field-row input,
+.stage-inspector .field-row select {
+    flex: 1;
+    min-width: 0;
+    padding: 4px 6px;
+    border: 1px solid #ccc;
+    border-radius: 4px;
+    font: inherit;
+}
+
+.stage-preset-btn {
+    margin-left: 0;
+}
+
+.stage-hide-btn {
+    margin-left: 0;
+    align-self: flex-start;
+}
+
+.stage-timeline {
+    display: flex;
+    gap: 8px;
+    overflow-x: auto;
+    padding: 8px;
+    border: 1px solid #d0d4da;
+    border-radius: 8px;
+    background: #fff;
+    align-items: flex-start;
+}
+
+.stage-group {
+    display: inline-flex;
+    gap: 4px;
+    align-items: center;
+    flex-shrink: 0;
+    padding-right: 8px;
+    border-right: 1px solid #e3e7ee;
+}
+
+.stage-group:last-child {
+    border-right: none;
+}
+
+.stage-chip {
+    border: 1px solid #c3c9d2;
+    background: #f2f5fa;
+    border-radius: 12px;
+    padding: 3px 9px;
+    font-size: 12px;
+    cursor: pointer;
+    white-space: nowrap;
+}
+
+.stage-chip:hover {
+    background: #e8effc;
+}
+
+.stage-chip.active {
+    background: #4a7bd0;
+    border-color: #4a7bd0;
+    color: #fff;
+}
+
+.stage-group-chip {
+    font-weight: bold;
+    background: #eef1f6;
+}
+
+.stage-scale-box {
+    width: 100%;
+    aspect-ratio: 16 / 9;
+    overflow: hidden;
+    position: relative;
+    background: #20242b;
+    border-radius: 8px;
+}
+
+.stage-scale-inner {
+    position: absolute;
+    top: 0;
+    left: 0;
+    width: 1280px;
+    height: 720px;
+    transform-origin: 0 0;
+}
+
+.snap-guide-v {
+    position: absolute;
+    top: 0;
+    bottom: 0;
+    width: 0;
+    border-left: 2px dashed #22d3ee;
+    z-index: 40;
+    pointer-events: none;
+}
+
+.snap-guide-h {
+    position: absolute;
+    left: 0;
+    right: 0;
+    height: 0;
+    border-top: 2px dashed #22d3ee;
+    z-index: 40;
+    pointer-events: none;
+}
+
+.live-sprite {
+    /* game.css sets .characters-container{pointer-events:none}; re-enable
+       hit-testing on preview sprites so drag works */
+    pointer-events: auto;
+    transition: none;
+    cursor: grab;
+}
+
+.live-sprite:active {
+    cursor: grabbing;
+}
+
+.live-sprite.selected {
+    outline: 2px solid #4da3ff;
+    outline-offset: -2px;
+}
+
+.live-inline-editor {
+    position: absolute;
+    z-index: 60;
+    padding: 6px 8px;
+    border: 2px solid #4da3ff;
+    border-radius: 6px;
+    font: inherit;
+    font-size: 16px;
+    background: #fff;
+    color: #111;
+    box-sizing: border-box;
+}
+
+[data-live-edit] {
+    cursor: text;
+}
+
+[data-live-edit]:hover {
+    outline: 1px dashed #4da3ff;
+}

@@ -12,7 +12,15 @@ async function fetchTemplateBody(url) {
     if (!templateCache.has(url)) {
         const text = await (await Utils.fetch(url)).text();
         const parsed = new DOMParser().parseFromString(text, 'text/html');
-        const firstChild = parsed.body.children[0] ?? null;
+        // v2 template files wrap their markup in <template>, which the HTML
+        // parser places in <head> with contents in .content — unwrap it so
+        // clones are real, queryable elements.
+        let firstChild = parsed.body.children[0]
+            ?? parsed.head.querySelector('template')
+            ?? parsed.head.children[0]
+            ?? null;
+        if (firstChild?.tagName === 'TEMPLATE')
+            firstChild = firstChild.content.firstElementChild ?? firstChild;
         templateCache.set(url, firstChild);
     }
     return templateCache.get(url);
