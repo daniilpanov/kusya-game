@@ -1,4 +1,5 @@
 import { ExpressionsParser } from '#/lib/expressions/expressions.js';
+import { TemplateRenderer } from '#/lib/templater/template-renderer.js';
 import { Templater } from '#/lib/templater/templater.js';
 import { Utils } from '#/utils.js';
 import { PersonController } from '#/person.js';
@@ -68,8 +69,24 @@ export class Game {
                 styleEl.innerHTML = res.body.innerHTML;
                 headInjections.push(styleEl);
             } else {
-                templates[templateName] = new Templater(res.body);
-                this.templateWrappers[templateName]?.appendChild(res.body.children[0]);
+                // NOTE: pass the whole Document, not res.body — DOMParser puts
+                // <template> elements into <head>, so body-only search misses v2 templates.
+                const kind = TemplateRenderer.detect(res);
+
+                if (kind === 'v2') {
+                    const requiredSlots = { dialog: ['text'], choices: ['items'], sceneTitle: ['title'] }[templateName] ?? [];
+                    const renderer = new TemplateRenderer(res, {
+                        requiredSlots,
+                        typeText: (t, el) => TemplaterTyperExtension.type(t, el),
+                    });
+                    renderer.isV2 = true;
+                    templates[templateName] = renderer;
+                } else if (kind === 'legacy') {
+                    templates[templateName] = new Templater(res.body);
+                    this.templateWrappers[templateName]?.appendChild(res.body.children[0]);
+                } else {
+                    throw new Error(`Template "${templateName}" has no <template data-template> or legacy injection keys`);
+                }
             }
         }
 

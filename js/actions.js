@@ -98,12 +98,30 @@ export const createHandlersMap = () => ({
     _showDialog({ text, author }) {
         this.templateWrappers.choices?.classList.remove("active");
         this.templateWrappers.dialog?.classList.add("active");
-        this.templates.dialog?.render({ text, author });
+
+        if (this.templates.dialog?.isV2) {
+            const w = this.templateWrappers.dialog;
+            if (w) {
+                w.innerHTML = '';
+                w.appendChild(this.templates.dialog.render({ text, author }));
+            }
+        } else {
+            this.templates.dialog?.render({ text, author });
+        }
     },
     _showChoices({ choiceKey, text, author, choices }) {
         this.needClickButton = true;
         this.templateWrappers.choices?.classList.add("active");
         this.templateWrappers.dialog?.classList.remove("active");
+
+        if (this.templates.choices?.isV2) {
+            const w = this.templateWrappers.choices;
+            if (w) {
+                w.innerHTML = '';
+                w.appendChild(this.templates.choices.render({ author, text, choiceKey, choices }));
+            }
+            return;
+        }
 
         const choicesList = choices.map(variant => ({
             "event-choice-id": choiceKey,
@@ -140,7 +158,16 @@ export const createHandlersMap = () => ({
     action_showTitle([ title ]) {
         return new Promise(r => {
             this.templateWrappers.sceneTitle?.classList.remove("inactive");
-            this.templates.sceneTitle?.render({ title });
+
+            if (this.templates.sceneTitle?.isV2) {
+                const w = this.templateWrappers.sceneTitle;
+                if (w) {
+                    w.innerHTML = '';
+                    w.appendChild(this.templates.sceneTitle.render({ title }));
+                }
+            } else {
+                this.templates.sceneTitle?.render({ title });
+            }
 
             this.activeTitleTimeoutId = setTimeout(() => {
                 if (!this.activeTitleTimeoutId)
