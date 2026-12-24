@@ -37,6 +37,11 @@ echo "Running js/lib/layout/anchor.test.js..."
 node js/lib/layout/anchor.test.js
 echo -e "${GREEN}✓ anchor tests passed!${NC}"
 
+echo -e "${YELLOW}Running editor-context tests...${NC}"
+echo "Running js/editor-context.test.js..."
+node js/editor-context.test.js
+echo -e "${GREEN}✓ editor-context tests passed!${NC}"
+
 echo -e "${YELLOW}Running expressions tests...${NC}"
 echo "Running js/lib/expressions/expressions.test.js..."
 node js/lib/expressions/expressions.test.js
