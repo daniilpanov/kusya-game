@@ -95,24 +95,7 @@ export class ScenesEditor {
             onStatus: message => this.setStatus(message),
         });
 
-        this.$flowToggleBtn = document.getElementById('flowToggleBtn');
-        this.$flowWrap = document.getElementById('flowWrap');
-        this.$flowCanvas = document.getElementById('flowCanvas');
-        this.$flowInfo = document.getElementById('flowInfo');
-
-        this.flowView = new FlowGraphView({
-            canvas: this.$flowCanvas,
-            info: this.$flowInfo,
-            getData: () => this.currentFlowData(),
-            onSelectGroup: key => this.selectGroupFromGraph(key),
-            onOpenGroup: key => this.openGroupFromGraph(key),
-            onCreateGoto: (src, dst) => this.createGotoFromGraph(src, dst),
-            onCreateIf: (src, dst, condition) => this.createIfFromGraph(src, dst, condition),
-            onDeleteEdgeAction: edge => this.deleteEdgeAction(edge),
-            onEditEdgeCondition: (edge, condition) => this.editEdgeCondition(edge, condition),
-            onRetargetEdge: (edge, newTarget) => this.retargetEdge(edge, newTarget),
-            onStatusMessage: message => this.setStatus(message),
-        });
+        this.$stageGraphBackdrop = document.getElementById('stageGraphBackdrop');
 
         // Graph panel inside the stage: node selection drives the
         // stage cursor and opening a group stays in stage mode.
@@ -153,16 +136,15 @@ export class ScenesEditor {
 
         this.bindPaletteDropTargets();
         this.renderPalette();
-        this.flowView.start();
-        this.panelFlowView.start();
+        // Panel graph starts lazily on first open: Drawflow measures its
+        // canvas at start(), and starting it while hidden produced wires
+        // piled at the top-left corner on first display.
 
         this.$stageGraphToggleBtn.addEventListener('click', () => this.toggleStageGraph());
         this.$stageGraphCloseBtn.addEventListener('click', () => this.toggleStageGraph(false));
         this.$stageGraphFitBtn.addEventListener('click', () =>
             this.panelFlowView.fitToKey(this.currentFlowData()?.selectedGroupKey));
-
-        this.$flowToggleBtn.addEventListener('click', () =>
-            this.setMode(this.mode === 'graph' ? 'cards' : 'graph'));
+        this.$stageGraphBackdrop.addEventListener('click', () => this.toggleStageGraph(false));
 
         this.$stageToggleBtn.addEventListener('click', () =>
             this.setMode(this.mode === 'stage' ? 'cards' : 'stage'));
@@ -234,6 +216,7 @@ export class ScenesEditor {
         this._redoStack = [];
         this.stageView.selectedPersonId = null;
         this.$stageGraphPanel.classList.add('hidden');
+        this.$stageGraphBackdrop.classList.add('hidden');
         this.$stageWrap.classList.remove('graph-open');
         this.$stageGraphToggleBtn.classList.remove('active');
         this.panelFlowView.hide();
@@ -244,7 +227,6 @@ export class ScenesEditor {
         this.$addGroupBtn.disabled = true;
         this.$addActionBtn.disabled = true;
         this.$stageToggleBtn.disabled = true;
-        this.$flowToggleBtn.disabled = true;
         this.setMode('cards');
         this.renderGroups();
         this.renderActions();
@@ -277,7 +259,6 @@ export class ScenesEditor {
         this.$saveBtn.disabled = false;
         this.$addGroupBtn.disabled = false;
         this.$stageToggleBtn.disabled = false;
-        this.$flowToggleBtn.disabled = false;
         this.setStatus(`Сцена "${sceneKey}" загружена`, 'success');
         this.renderGroups();
         this.renderActions();
@@ -361,30 +342,21 @@ export class ScenesEditor {
 
     setMode(mode) {
         if (mode === this.mode) return;
-        if ((mode === 'graph' || mode === 'stage') && !this.ast) return;
+        if (mode === 'stage' && !this.ast) return;
 
         this.mode = mode;
-        const graph = mode === 'graph';
         const stage = mode === 'stage';
-        document.querySelector('.editor-layout').classList.toggle('hidden', graph || stage);
-        this.$flowWrap.classList.toggle('hidden', !graph);
+        document.querySelector('.editor-layout').classList.toggle('hidden', stage);
         this.$stageWrap.classList.toggle('hidden', !stage);
-        this.$flowToggleBtn.textContent = graph ? '☰ Карточки' : '⬡ Граф';
         this.$stageToggleBtn.textContent = stage ? '☰ Карточки' : '🎬 Сцена';
 
-        if (graph) {
-            this.flowView.show(`${this.game.resource}|${this.sceneFileName}`);
-            this.stageView.hide();
-        } else if (stage) {
+        if (stage) {
             this.stageView.show();
-            this.flowView.hide();
             // On narrow screens the stage sits below the header/toolbars;
             // bring it into view instead of leaving the user at the top.
             this.$stageWrap.scrollIntoView({ block: 'start' });
-        } else {
-            this.flowView.hide();
+        } else
             this.stageView.hide();
-        }
     }
 
 
@@ -452,16 +424,18 @@ export class ScenesEditor {
         this.stageView.render();
         const key = this.ast?.groups[groupIndex]?.key;
         if (key !== undefined) {
-            this.flowView.setActiveGroup(key);
             this.panelFlowView.setActiveGroup(key);
         }
     }
 
     toggleStageGraph(open = this.$stageGraphPanel.classList.contains('hidden')) {
         this.$stageGraphPanel.classList.toggle('hidden', !open);
+        this.$stageGraphBackdrop.classList.toggle('hidden', !open);
         this.$stageWrap.classList.toggle('graph-open', open);
         this.$stageGraphToggleBtn.classList.toggle('active', open);
         if (open) {
+            if (!this.panelFlowView.editor)
+                this.panelFlowView.start();
             this.panelFlowView.show(`${this.game.resource}|${this.sceneFileName}`);
             requestAnimationFrame(() =>
                 this.panelFlowView.fitToKey(this.currentFlowData()?.selectedGroupKey));
@@ -653,7 +627,6 @@ export class ScenesEditor {
             };
             this.stageView.render();
         }
-        this.flowView.setActiveGroup(key);
         this.panelFlowView.setActiveGroup(key);
     }
 
@@ -838,7 +811,6 @@ export class ScenesEditor {
             this.$groupsList.appendChild(item);
         });
 
-        this.flowView.syncIfVisible();
         this.panelFlowView.syncIfVisible();
     }
 

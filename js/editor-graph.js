@@ -60,6 +60,8 @@ export class FlowGraphView {
     }
 
     start() {
+        if (this.editor)
+            return;
         // Registered before editor.start(): swallow Delete so users cannot
         // desync the canvas from the AST; route it through the info bar instead.
         this.$canvas.addEventListener('keydown', event => {
