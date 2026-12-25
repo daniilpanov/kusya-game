@@ -815,16 +815,30 @@
     z-index: 4;
 }
 
-/* ===== Docked flow graph panel (stage mode) ===== */
+/* ===== Flow graph modal (opened from stage mode) ===== */
+
+.stage-graph-backdrop {
+    position: fixed;
+    inset: 0;
+    background: rgba(18, 22, 30, 0.45);
+    z-index: 40;
+}
 
 .stage-graph-panel {
+    position: fixed;
+    left: 50%;
+    top: 50%;
+    transform: translate(-50%, -50%);
+    width: min(1100px, 94vw);
+    height: min(760px, 88vh);
+    z-index: 41;
     display: flex;
     flex-direction: column;
     border: 1px solid #d0d4da;
-    border-radius: 8px;
+    border-radius: 10px;
     overflow: hidden;
     background: #f4f6f9;
-    min-height: 430px;
+    box-shadow: 0 18px 60px rgba(0, 0, 0, 0.4);
 }
 
 .stage-graph-head {
@@ -846,10 +860,6 @@
     position: relative;
     flex: 1;
     min-height: 240px;
-}
-
-.stage-wrap.graph-open .stage-main {
-    grid-template-columns: 1fr 280px minmax(330px, 430px);
 }
 
 #stageGraphToggleBtn.active {
@@ -903,17 +913,13 @@
 }
 
 @media (max-width: 900px) {
-    .stage-wrap.graph-open .stage-main {
-        grid-template-columns: 1fr;
-    }
-
     .stage-graph-panel {
-        position: fixed;
         left: 8px;
         right: 8px;
         bottom: 8px;
+        top: auto;
+        transform: none;
+        width: auto;
         height: 55vh;
-        z-index: 40;
-        box-shadow: 0 8px 30px rgba(0, 0, 0, 0.35);
     }
 }
