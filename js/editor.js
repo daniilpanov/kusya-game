@@ -619,6 +619,9 @@ export class ScenesEditor {
         return {
             groups: this.ast.groups,
             sceneKeys: Object.keys(this.descriptor.scenes ?? {}),
+            statNames: Object.fromEntries(
+                Object.entries(this.descriptor.stats ?? {})
+                    .map(([key, stat]) => [key, stat.name ?? key])),
             selectedGroupKey: this.ast.groups[this.stageCursor.groupIndex]?.key ?? null,
             graph: buildFlowGraph({
                 groups: this.ast.groups,

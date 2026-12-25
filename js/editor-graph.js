@@ -2,6 +2,7 @@ import Drawflow from '#/lib/drawflow/drawflow.js';
 import { EDGE_KINDS, resolveEdgeAction } from '#/lib/flow/flow-graph.js';
 import { layoutGraph } from '#/lib/flow/flow-layout.js';
 import { ExpressionsParser } from '#/lib/expressions/expressions.js';
+import { humanizeCondition } from '#/lib/expressions/humanize.js';
 
 const POSITIONS_STORAGE_KEY = 'kusya-flow-positions';
 const KIND_TITLES = {
@@ -143,6 +144,10 @@ export class FlowGraphView {
         }
     }
 
+    humanize(label) {
+        return humanizeCondition(label, { statNames: this.getData()?.statNames ?? {} });
+    }
+
     // Validate an if-condition by evaluating it against a stub context
     // (mirrors Game's stats./variables resolution shape).
     validateCondition(condition) {
@@ -186,18 +191,33 @@ export class FlowGraphView {
         info.innerHTML = '';
         const isIf = pending !== null || edge?.kind === EDGE_KINDS.IF;
         const fromKey = pending ? pending.sourceKey : this.groupKeyOfIndex(edge.from);
-        const currentTarget = pending ? pending.targetKey : edge.targetKey;
+        // Edges carry the target as a KEY string (`to`/`targetKey`); scene
+        // edges carry sceneKey; implicit fall-through has neither targetKey.
+        const currentTarget = pending
+            ? pending.targetKey
+            : (edge.targetKey ?? edge.to ?? edge.sceneKey ?? '');
         const isSceneEdge = !pending && edge.kind === EDGE_KINDS.SCENE;
         const data = this.getData() ?? {};
         const targetOptions = isSceneEdge
             ? (data.sceneKeys ?? [])
             : (this.graph.nodes.map(node => String(node.key)));
 
+        const targetDisplay = edge?.to === null && !pending
+            ? (edge.kind === EDGE_KINDS.NEXT_SCENE
+                ? 'следующая сцена'
+                : `"${currentTarget}" ⚠ не найдена`)
+            : `[${currentTarget}]`;
+        const wireText = edge?.kind === EDGE_KINDS.IF
+            ? `если ${this.humanize(edge.label)}`
+            : edge?.kind === EDGE_KINDS.IMPLICIT
+                ? '──▶'
+                : (KIND_TITLES[edge?.kind] ?? edge?.kind ?? '');
+
         const head = document.createElement('span');
         head.className = 'flow-info-label';
         head.textContent = pending
             ? `[${fromKey}] -- if(…) --▶ [${currentTarget}] (новая связь)`
-            : `[${fromKey}] -- ${edge.kind === EDGE_KINDS.IF ? `if(${edge.label})` : KIND_TITLES[edge.kind]} --▶ ${edge.to === null ? `"${currentTarget}" ⚠ не найдена` : `[${currentTarget}]`}`;
+            : `[${fromKey}] -- ${wireText} --▶ ${targetDisplay}`;
         info.appendChild(head);
 
         if (edge?.kind === EDGE_KINDS.IMPLICIT) {
@@ -218,6 +238,16 @@ export class FlowGraphView {
             conditionInput.value = pending ? '' : (edge.label ?? '');
             conditionInput.title = 'Условие перехода (выражение)';
             info.appendChild(conditionInput);
+
+            const preview = document.createElement('span');
+            preview.className = 'flow-condition-preview';
+            const updatePreview = () =>
+                preview.textContent = conditionInput.value
+                    ? `— если ${this.humanize(conditionInput.value)}`
+                    : '';
+            updatePreview();
+            conditionInput.addEventListener('input', updatePreview);
+            info.appendChild(preview);
         }
 
         const targetSelect = document.createElement('select');
@@ -332,9 +362,10 @@ export class FlowGraphView {
             row.className = 'flow-node-edge-row';
 
             const caption = document.createElement('span');
+            const edgeTarget = edge.targetKey ?? edge.sceneKey ?? edge.to ?? '';
             caption.textContent = edge.kind === EDGE_KINDS.IF
-                ? `if → [${edge.targetKey}]`
-                : `${KIND_TITLES[edge.kind] ?? edge.kind} → [${edge.targetKey}]`;
+                ? `если ${this.humanize(edge.label)} → [${edgeTarget}]`
+                : `${KIND_TITLES[edge.kind] ?? edge.kind} → [${edgeTarget}]`;
             row.appendChild(caption);
 
             if (edge.kind === EDGE_KINDS.IF) {
@@ -574,7 +605,7 @@ export class FlowGraphView {
 
             const span = document.createElement('span');
             span.className = 'flow-edge-label';
-            span.textContent = edge.label;
+            span.textContent = this.humanize(edge.label);
             span.title = `${edge.label} — кликните, чтобы изменить условие`;
             span.style.left = `${box.x + box.width / 2}px`;
             span.style.top = `${box.y + box.height / 2}px`;
