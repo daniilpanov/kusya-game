@@ -31,6 +31,10 @@ export function buildFlowGraph({ groups = [], sceneKeys = [] } = {}) {
         group.actions.forEach((action, actionIndex) => {
             switch (action.name) {
                 case 'goto': {
+                    // Blank actions just inserted from the picker have no
+                    // target yet — drawing an "undefined" edge helps no one.
+                    if (action.args[0] === undefined || action.args[0] === '')
+                        break;
                     const target = String(action.args[0]);
                     addEdge({
                         from: index, kind: EDGE_KINDS.GOTO, actionIndex,
@@ -41,6 +45,8 @@ export function buildFlowGraph({ groups = [], sceneKeys = [] } = {}) {
                     break;
                 }
                 case 'if': {
+                    if (action.args[1] === undefined || action.args[1] === '')
+                        break;
                     const target = String(action.args[1]);
                     addEdge({
                         from: index, kind: EDGE_KINDS.IF, actionIndex,
@@ -52,6 +58,8 @@ export function buildFlowGraph({ groups = [], sceneKeys = [] } = {}) {
                     break;
                 }
                 case 'gotoScene': {
+                    if (action.args[0] === undefined || action.args[0] === '')
+                        break;
                     const sceneKey = String(action.args[0]);
                     addEdge({
                         from: index, kind: EDGE_KINDS.SCENE, actionIndex,

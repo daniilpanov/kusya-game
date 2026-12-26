@@ -100,4 +100,12 @@ const parseGroups = source => {
     assert.equal(resolveEdgeAction(groups[0], ifY), -1);
 }
 
+{
+    // Blank transition actions (just inserted, target not chosen yet)
+    // produce no edges — no "undefined" wires in the graph.
+    const groups = parseGroups('[0]\nif()\ngoto()\ngotoScene()\n[1]');
+    const graph = buildFlowGraph({ groups, sceneKeys: [] });
+    assert.equal(graph.edges.filter(edge => edge.kind !== EDGE_KINDS.IMPLICIT).length, 0);
+}
+
 console.log('All flow-graph tests passed!');
