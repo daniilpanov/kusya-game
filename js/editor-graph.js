@@ -31,6 +31,7 @@ export class FlowGraphView {
         onDeleteEdgeAction = () => {},
         onEditEdgeCondition = () => {},
         onRetargetEdge = () => {},
+        onSelectAction = () => {},
         onStatusMessage = () => {},
     }) {
         this.$canvas = canvas;
@@ -43,6 +44,7 @@ export class FlowGraphView {
         this.onDeleteEdgeAction = onDeleteEdgeAction;
         this.onEditEdgeCondition = onEditEdgeCondition;
         this.onRetargetEdge = onRetargetEdge;
+        this.onSelectAction = onSelectAction;
         this.onStatusMessage = onStatusMessage;
 
         this.editor = null;
@@ -401,6 +403,27 @@ export class FlowGraphView {
             });
             row.appendChild(deleteBtn);
             info.appendChild(row);
+        }
+
+        // Group actions: clicking one moves the stage cursor there, where
+        // the scene inspector shows its full form (incl. setVar & co).
+        const node = this.graph.nodes.find(candidate => String(candidate.key) === String(key));
+        const group = node ? (this.getData()?.groups?.[node.index] ?? null) : null;
+        if (group?.actions?.length) {
+            const listLabel = document.createElement('span');
+            listLabel.textContent = 'Действия группы:';
+            info.appendChild(listLabel);
+            group.actions.forEach((action, actionIndex) => {
+                const chip = document.createElement('button');
+                chip.type = 'button';
+                chip.className = 'stage-chip';
+                chip.textContent = `${actionIndex + 1}. ${action.name}`;
+                chip.title = action.name === 'if'
+                    ? `если ${this.humanize(action.args[0])}`
+                    : action.name;
+                chip.addEventListener('click', () => this.onSelectAction(key, actionIndex));
+                info.appendChild(chip);
+            });
         }
 
         const targetSelect = document.createElement('select');
