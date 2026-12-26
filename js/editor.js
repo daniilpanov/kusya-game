@@ -561,6 +561,14 @@ export class ScenesEditor {
             statNames: Object.fromEntries(
                 Object.entries(this.descriptor.stats ?? {})
                     .map(([key, stat]) => [key, stat.name ?? key])),
+            variableNames: [...new Set(
+                this.ast.groups.flatMap(group => group.actions.flatMap(action => {
+                    if (['setVar', 'addVar'].includes(action.name) && typeof action.args[0] === 'string')
+                        return [action.args[0]];
+                    if (action.name === 'showChoice' || action.name === 'showChoicePerson')
+                        return typeof action.args[0] === 'string' ? [action.args[0]] : [];
+                    return [];
+                })))],
             selectedGroupKey: this.ast.groups[this.stageCursor.groupIndex]?.key ?? null,
             graph: buildFlowGraph({
                 groups: this.ast.groups,
