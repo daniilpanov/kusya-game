@@ -76,6 +76,11 @@ echo "Running js/lib/expressions/humanize.test.js..."
 node js/lib/expressions/humanize.test.js
 echo -e "${GREEN}✓ humanize tests passed!${NC}"
 
+echo -e "${YELLOW}Running condition-builder tests...${NC}"
+echo "Running js/lib/expressions/condition-builder.test.js..."
+node js/lib/expressions/condition-builder.test.js
+echo -e "${GREEN}✓ condition-builder tests passed!${NC}"
+
 echo -e "${YELLOW}Running integration tests...${NC}"
 echo "Running js/tests/integration.test.js..."
 node js/tests/integration.test.js
