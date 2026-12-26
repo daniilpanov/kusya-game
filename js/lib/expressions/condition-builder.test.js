@@ -22,6 +22,10 @@ assert.equal(roundtrip('flag == true'), 'flag == true');
 assert.equal(roundtrip('score > 5 && score < 10'), 'score > 5 && score < 10');
 assert.equal(roundtrip('a == 1 || b == 2 || c == 3'), 'a == 1 || b == 2 || c == 3');
 
+// literal on the left is constructor-fit too
+assert.equal(roundtrip('5 < score'), '5 < score');
+assert.equal(roundtrip('"да" == ans1'), '"да" == ans1');
+
 // stats on either side
 assert.deepEqual(parseConstructorCondition('stats.alive > bonus'), {
     ok: true,
@@ -61,7 +65,6 @@ for (const expr of [
     '(score > 2)',                 // parens
     'score + 1 > 5',               // arithmetic operand
     'score ** 2 > 5',              // exponent operand
-    '5 < score',                   // literal on the left
     'alive',                       // bare variable-clause
     'score > 5 && alive',          // bare clause after join
     'f(score) > 5',                // call-like

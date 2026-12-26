@@ -839,3 +839,14 @@
 .flow-edge-open-btn {
     text-align: left;
 }
+
+.flow-operand-controls {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+}
+
+.flow-raw-pane textarea.flow-condition-input {
+    min-width: 240px;
+    vertical-align: top;
+}

@@ -109,7 +109,9 @@ export function parseConstructorCondition(expr) {
     const joinOps = new Set();
     let i = 0;
     while (i < tokens.length) {
-        const left = parseSourceOperand(tokens[i] ?? { type: 'none' });
+        // Either operand may be a literal or a var/stat reference (the
+        // constructor UI offers Значение/Переменная/Стат for both sides).
+        const left = parseAnyOperand(tokens[i] ?? { type: 'none' });
         const opTok = tokens[i + 1];
         const right = parseAnyOperand(tokens[i + 2] ?? { type: 'none' });
         if (!left || opTok?.type !== 'op' || !COMPARISON_OPS.includes(opTok.value) || !right)
