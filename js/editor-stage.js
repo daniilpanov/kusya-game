@@ -823,53 +823,10 @@ export class LiveStageView {
             box.appendChild(hideBtn);
         }
 
-        // Overlay text fields: fallback for narrow screens where the
-        // inline-on-stage targets are tiny (and a plain way to edit text).
-        const overlay = snapshot?.overlay;
-        if (snapshot?.overlaySource && overlay) {
-            const source = snapshot.overlaySource;
-            const actionName = ast?.groups?.[source.groupIndex]?.actions?.[source.actionIndex]?.name ?? '';
-            const heading = document.createElement('div');
-            heading.className = 'field-label';
-            heading.textContent = `Текст (${actionName}):`;
-            box.appendChild(heading);
-
-            const addField = (label, value, commit, textarea = false) => {
-                const row = document.createElement('div');
-                row.className = 'field-row';
-                const nameEl = document.createElement('label');
-                nameEl.className = 'field-label';
-                nameEl.textContent = label;
-                const input = document.createElement(textarea ? 'textarea' : 'input');
-                if (!textarea)
-                    input.type = 'text';
-                else
-                    input.rows = 3;
-                input.value = value ?? '';
-                input.addEventListener('change', () => commit(input.value));
-                row.append(nameEl, input);
-                box.appendChild(row);
-            };
-
-            if (overlay.kind === 'dialog') {
-                if (overlay.personSprite)
-                    addField('Автор', overlay.author, value => this.onApplyOverlayEdit(source, { pseudo: value }));
-                addField('Реплика', overlay.text, value => this.onApplyOverlayEdit(source, { text: value }), true);
-            } else if (overlay.kind === 'choice') {
-                addField('Вопрос', overlay.text, value => this.onApplyOverlayEdit(source, { text: value }), true);
-                (overlay.choices ?? []).forEach((choice, index) => {
-                    addField(`Вариант ${index + 1}`, choice, value => this.onApplyOverlayEdit(source, {
-                        choices: (overlay.choices ?? []).map((c, j) => j === index ? value : c),
-                    }));
-                });
-            } else if (overlay.kind === 'title') {
-                addField('Заголовок', overlay.title, value => this.onApplyOverlayEdit(source, { title: value }));
-            }
-        }
-
-        // Action form for the cursor action (all action types, incl.
-        // non-visual setVar/if/goto): spec-driven fields, same converters
-        // the inspector text fields above use via onApplyOverlayEdit.
+        // Cursor action: ONE edit path per action kind.
+        // - state actions (setVar & co): spec form here in the inspector;
+        // - transitions (goto/if/...): only in the graph edge inspector;
+        // - visual actions: only on the stage (drag / inline / palettes).
         const dataNow = this.getData?.() ?? {};
         const cursorAction = dataNow.cursor && dataNow.cursor.actionIndex >= 0
             ? dataNow.ast?.groups?.[dataNow.cursor.groupIndex]?.actions?.[dataNow.cursor.actionIndex]
@@ -879,16 +836,34 @@ export class LiveStageView {
             const formHeading = document.createElement('div');
             formHeading.className = 'field-label';
             formHeading.textContent = `Действие: ${spec?.title ?? cursorAction.name}`;
-            const formBox = document.createElement('div');
-            formBox.className = 'stage-action-form';
-            box.append(formHeading, formBox);
-            renderActionForm(formBox, {
-                action: cursorAction,
-                descriptor: dataNow.descriptor,
-                ast: dataNow.ast,
-                onChange: args => this.onApplyActionArgs(
-                    dataNow.cursor.groupIndex, dataNow.cursor.actionIndex, args),
-            });
+            box.appendChild(formHeading);
+
+            const STATE_ACTIONS = new Set(['setVar', 'addVar', 'cloneVar', 'addStats']);
+            const TRANSITION_ACTIONS = new Set(['goto', 'if', 'gotoScene', 'gotoNextScene']);
+
+            if (STATE_ACTIONS.has(cursorAction.name)) {
+                const formBox = document.createElement('div');
+                formBox.className = 'stage-action-form';
+                box.appendChild(formBox);
+                renderActionForm(formBox, {
+                    action: cursorAction,
+                    descriptor: dataNow.descriptor,
+                    ast: dataNow.ast,
+                    onChange: args => this.onApplyActionArgs(
+                        dataNow.cursor.groupIndex, dataNow.cursor.actionIndex, args),
+                });
+            } else if (TRANSITION_ACTIONS.has(cursorAction.name)) {
+                hint('Переход редактируется в графе переходов.');
+                const openBtn = document.createElement('button');
+                openBtn.type = 'button';
+                openBtn.className = 'mini-btn';
+                openBtn.textContent = 'Открыть в графе';
+                openBtn.addEventListener('click', () =>
+                    this.onOpenGraphEdge(dataNow.cursor.groupIndex, dataNow.cursor.actionIndex));
+                box.appendChild(openBtn);
+            } else {
+                hint('Редактируется прямо на сцене: текст — кликом по оверлею, персонаж — перетаскиванием.');
+            }
         } else if (!entry) {
             hint('Кликните персонажа на сцене или выберите действие на таймлайне');
         }

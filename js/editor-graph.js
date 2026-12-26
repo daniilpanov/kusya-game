@@ -3,6 +3,7 @@ import { EDGE_KINDS, resolveEdgeAction } from '#/lib/flow/flow-graph.js';
 import { layoutGraph } from '#/lib/flow/flow-layout.js';
 import { ExpressionsParser } from '#/lib/expressions/expressions.js';
 import { humanizeCondition } from '#/lib/expressions/humanize.js';
+import { parseConstructorCondition, buildCondition, COMPARISON_OPS } from '#/lib/expressions/condition-builder.js';
 
 const POSITIONS_STORAGE_KEY = 'kusya-flow-positions';
 const KIND_TITLES = {
@@ -233,7 +234,228 @@ export class FlowGraphView {
         }
 
         let conditionInput = null;
+        let condMode = 'raw';
+        let ctorModel = null;
         if (isIf) {
+            const parsed = pending ? { ok: false } : parseConstructorCondition(edge.label ?? '');
+            const isComplex = !pending && !parsed.ok && (edge.label ?? '').trim() !== '';
+            const firstVar = data.variableNames?.[0] ?? '';
+            const firstStat = Object.keys(data.statNames ?? {})[0] ?? '';
+            const defaultClause = () => ({
+                left: firstStat && !firstVar
+                    ? { type: 'source', source: 'stats', name: firstStat }
+                    : { type: 'source', source: 'var', name: firstVar },
+                op: '==',
+                right: { type: 'literal', kind: 'string', value: '' },
+            });
+            ctorModel = parsed.ok
+                ? { operator: parsed.operator ?? '&&', clauses: parsed.clauses }
+                : { operator: '&&', clauses: [defaultClause()] };
+            condMode = (pending || parsed.ok) ? 'constructor' : 'raw';
+
+            const preview = document.createElement('span');
+            preview.className = 'flow-condition-preview';
+            const currentExpr = () => {
+                try {
+                    return condMode === 'constructor'
+                        ? buildCondition(ctorModel)
+                        : conditionInput.value.trim();
+                } catch {
+                    return '';
+                }
+            };
+            const syncPreview = () => {
+                const expr = currentExpr();
+                preview.textContent = expr ? `— если ${this.humanize(expr)}` : '';
+            };
+
+            const toggle = document.createElement('span');
+            toggle.className = 'flow-mode-toggle';
+            const ctorBtn = document.createElement('button');
+            ctorBtn.type = 'button';
+            ctorBtn.className = 'flow-mode-btn';
+            ctorBtn.textContent = 'Конструктор';
+            const rawBtn = document.createElement('button');
+            rawBtn.type = 'button';
+            rawBtn.className = 'flow-mode-btn';
+            rawBtn.textContent = 'Raw';
+            toggle.append(ctorBtn, rawBtn);
+            if (isComplex) {
+                ctorBtn.disabled = true;
+                ctorBtn.title = 'Сложное условие — только в Raw';
+            }
+            info.appendChild(toggle);
+
+            if (isComplex) {
+                const note = document.createElement('span');
+                note.className = 'flow-complex-note';
+                note.textContent = 'Сложное условие — только в Raw';
+                info.appendChild(note);
+            }
+
+            const ctorPane = document.createElement('span');
+            ctorPane.className = 'flow-constructor';
+            const opRow = document.createElement('span');
+            opRow.className = 'flow-clause-row';
+            const opLabel = document.createElement('span');
+            opLabel.textContent = 'Объединять условия:';
+            const joinSelect = document.createElement('select');
+            joinSelect.className = 'flow-join-select';
+            joinSelect.title = 'Логический оператор между условиями';
+            joinSelect.append(new Option('И (все сразу)', '&&'), new Option('ИЛИ (хотя бы одно)', '||'));
+            joinSelect.value = ctorModel.operator;
+            joinSelect.addEventListener('change', () => {
+                ctorModel.operator = joinSelect.value;
+                syncPreview();
+            });
+            opRow.append(opLabel, joinSelect);
+            ctorPane.appendChild(opRow);
+
+            const clausesBox = document.createElement('span');
+            clausesBox.className = 'flow-clauses';
+            ctorPane.appendChild(clausesBox);
+
+            const nameOptionsFor = source => source === 'stats'
+                ? Object.entries(data.statNames ?? {}).map(([id, name]) => new Option(name, id))
+                : (data.variableNames ?? []).map(name => new Option(name, name));
+            const makeNameSelect = (source, current) => {
+                const sel = document.createElement('select');
+                sel.className = 'flow-name-select';
+                for (const opt of nameOptionsFor(source))
+                    sel.appendChild(opt);
+                if (current && ![...sel.options].some(o => o.value === current))
+                    sel.appendChild(new Option(current, current));
+                sel.value = current ?? '';
+                return sel;
+            };
+            const OP_LABELS = { '==': 'равно', '!=': 'не равно', '>': 'больше', '<': 'меньше', '>=': 'больше или равно', '<=': 'меньше или равно' };
+
+            const renderClauses = () => {
+                clausesBox.innerHTML = '';
+                ctorModel.clauses.forEach((clause, index) => {
+                    const row = document.createElement('span');
+                    row.className = 'flow-clause-row';
+
+                    const leftSource = document.createElement('select');
+                    leftSource.className = 'flow-source-select';
+                    leftSource.title = 'Источник левого операнда';
+                    leftSource.append(new Option('Переменная', 'var'), new Option('Стат', 'stats'));
+                    leftSource.value = clause.left.source;
+                    const leftName = makeNameSelect(clause.left.source, clause.left.name);
+
+                    const opSelect = document.createElement('select');
+                    opSelect.className = 'flow-op-select';
+                    opSelect.title = 'Действие (сравнение)';
+                    for (const op of COMPARISON_OPS)
+                        opSelect.appendChild(new Option(OP_LABELS[op], op));
+                    opSelect.value = clause.op;
+
+                    const rightType = document.createElement('select');
+                    rightType.className = 'flow-right-type';
+                    rightType.title = 'Правый операнд: значение или источник';
+                    rightType.append(new Option('Значение', 'literal'), new Option('Переменная/стат', 'source'));
+                    rightType.value = clause.right.source ? 'source' : 'literal';
+
+                    leftSource.addEventListener('change', () => {
+                        const names = nameOptionsFor(leftSource.value);
+                        clause.left = {
+                            type: 'source', source: leftSource.value,
+                            name: names[0]?.value ?? '',
+                        };
+                        renderClauses();
+                        syncPreview();
+                    });
+                    leftName.addEventListener('change', () => {
+                        clause.left.name = leftName.value;
+                        syncPreview();
+                    });
+                    opSelect.addEventListener('change', () => {
+                        clause.op = opSelect.value;
+                        syncPreview();
+                    });
+                    rightType.addEventListener('change', () => {
+                        clause.right = rightType.value === 'source'
+                            ? { type: 'source', source: 'var', name: data.variableNames?.[0] ?? '' }
+                            : { type: 'literal', kind: 'string', value: '' };
+                        renderClauses();
+                        syncPreview();
+                    });
+
+                    row.append(leftSource, leftName, opSelect, rightType);
+
+                    if (clause.right.source) {
+                        const rightSource = document.createElement('select');
+                        rightSource.className = 'flow-source-select';
+                        rightSource.title = 'Источник правого операнда';
+                        rightSource.append(new Option('Переменная', 'var'), new Option('Стат', 'stats'));
+                        rightSource.value = clause.right.source;
+                        const rightName = makeNameSelect(clause.right.source, clause.right.name);
+                        rightSource.addEventListener('change', () => {
+                            const names = nameOptionsFor(rightSource.value);
+                            clause.right = {
+                                type: 'source', source: rightSource.value,
+                                name: names[0]?.value ?? '',
+                            };
+                            renderClauses();
+                            syncPreview();
+                        });
+                        rightName.addEventListener('change', () => {
+                            clause.right.name = rightName.value;
+                            syncPreview();
+                        });
+                        row.append(rightSource, rightName);
+                    } else {
+                        const rightValue = document.createElement('input');
+                        rightValue.type = 'text';
+                        rightValue.className = 'flow-condition-input';
+                        rightValue.placeholder = 'значение, напр. 5 или "да"';
+                        rightValue.value = clause.right.value ?? '';
+                        rightValue.addEventListener('input', () => {
+                            clause.right.value = rightValue.value;
+                            // Typed literals infer their kind (10 -> number,
+                            // true -> bool, anything else -> string), while
+                            // literals parsed from existing expressions keep
+                            // the kind they were written with.
+                            const v = rightValue.value.trim();
+                            clause.right.kind = /^-?\d+(\.\d+)?$/.test(v)
+                                ? 'number'
+                                : (v === 'true' || v === 'false' ? 'bool' : 'string');
+                            syncPreview();
+                        });
+                        row.appendChild(rightValue);
+                    }
+
+                    if (ctorModel.clauses.length > 1) {
+                        const delBtn = document.createElement('button');
+                        delBtn.type = 'button';
+                        delBtn.className = 'danger';
+                        delBtn.textContent = '✕';
+                        delBtn.title = 'Убрать условие';
+                        delBtn.addEventListener('click', () => {
+                            ctorModel.clauses.splice(index, 1);
+                            renderClauses();
+                            syncPreview();
+                        });
+                        row.appendChild(delBtn);
+                    }
+
+                    clausesBox.appendChild(row);
+                });
+            };
+
+            const addClauseBtn = document.createElement('button');
+            addClauseBtn.type = 'button';
+            addClauseBtn.textContent = '+ Условие';
+            addClauseBtn.addEventListener('click', () => {
+                ctorModel.clauses.push(defaultClause());
+                renderClauses();
+                syncPreview();
+            });
+            ctorPane.appendChild(addClauseBtn);
+            info.appendChild(ctorPane);
+
+            const rawPane = document.createElement('span');
+            rawPane.className = 'flow-raw-pane';
             conditionInput = document.createElement('input');
             conditionInput.type = 'text';
             conditionInput.className = 'flow-condition-input';
@@ -241,17 +463,23 @@ export class FlowGraphView {
             conditionInput.setAttribute('list', 'varsList');
             conditionInput.value = pending ? '' : (edge.label ?? '');
             conditionInput.title = 'Условие перехода (выражение)';
-            info.appendChild(conditionInput);
-
-            const preview = document.createElement('span');
-            preview.className = 'flow-condition-preview';
-            const updatePreview = () =>
-                preview.textContent = conditionInput.value
-                    ? `— если ${this.humanize(conditionInput.value)}`
-                    : '';
-            updatePreview();
-            conditionInput.addEventListener('input', updatePreview);
+            conditionInput.addEventListener('input', syncPreview);
+            rawPane.appendChild(conditionInput);
+            info.appendChild(rawPane);
             info.appendChild(preview);
+
+            const setCondMode = mode => {
+                condMode = mode;
+                ctorPane.hidden = mode !== 'constructor';
+                rawPane.hidden = mode !== 'raw';
+                ctorBtn.classList.toggle('active', mode === 'constructor');
+                rawBtn.classList.toggle('active', mode === 'raw');
+                syncPreview();
+            };
+            ctorBtn.addEventListener('click', () => setCondMode('constructor'));
+            rawBtn.addEventListener('click', () => setCondMode('raw'));
+            renderClauses();
+            setCondMode(condMode);
         }
 
         const targetSelect = document.createElement('select');
@@ -277,11 +505,26 @@ export class FlowGraphView {
         const apply = () => {
             const newTarget = targetSelect.value;
             if (isIf) {
-                const condition = conditionInput.value.trim();
+                let condition = null;
+                if (condMode === 'constructor') {
+                    if (ctorModel.clauses.some(c => !c.right.source && String(c.right.value ?? '').trim() === '')) {
+                        fail('Укажите значение справа в каждом условии конструктора');
+                        return;
+                    }
+                    try {
+                        condition = buildCondition(ctorModel);
+                    } catch (error) {
+                        fail(error.message);
+                        return;
+                    }
+                } else {
+                    condition = conditionInput.value.trim();
+                }
                 const problem = this.validateCondition(condition);
                 if (problem) {
                     fail(`Некорректное условие: ${problem}`);
-                    conditionInput.focus();
+                    if (condMode === 'raw')
+                        conditionInput.focus();
                     return;
                 }
                 if (pending) {
@@ -333,8 +576,10 @@ export class FlowGraphView {
         info.appendChild(closeBtn);
 
         info.classList.remove('hidden');
-        conditionInput?.focus();
-        conditionInput?.select?.();
+        if (condMode === 'raw') {
+            conditionInput?.focus();
+            conditionInput?.select?.();
+        }
         conditionInput?.addEventListener('keydown', event => {
             if (event.key === 'Enter') {
                 event.preventDefault();
@@ -365,43 +610,18 @@ export class FlowGraphView {
             const row = document.createElement('span');
             row.className = 'flow-node-edge-row';
 
-            const caption = document.createElement('span');
+            // Single edit path: the caption is a button opening the edge
+            // inspector (constructor/raw condition, target, delete there).
+            const caption = document.createElement('button');
+            caption.type = 'button';
+            caption.className = 'mini-btn flow-edge-open-btn';
             const edgeTarget = edge.targetKey ?? edge.sceneKey ?? edge.to ?? '';
             caption.textContent = edge.kind === EDGE_KINDS.IF
                 ? `если ${this.humanize(edge.label)} → [${edgeTarget}]`
                 : `${KIND_TITLES[edge.kind] ?? edge.kind} → [${edgeTarget}]`;
+            caption.title = 'Открыть переход';
+            caption.addEventListener('click', () => this.selectEdge(edge));
             row.appendChild(caption);
-
-            if (edge.kind === EDGE_KINDS.IF) {
-                const input = document.createElement('input');
-                input.type = 'text';
-                input.className = 'flow-condition-input';
-                input.setAttribute('list', 'varsList');
-                input.value = edge.label ?? '';
-                input.title = 'Условие перехода';
-                const applyBtn = document.createElement('button');
-                applyBtn.textContent = 'OK';
-                applyBtn.title = 'Применить условие';
-                applyBtn.addEventListener('click', () => {
-                    const problem = this.validateCondition(input.value);
-                    if (problem) {
-                        this.onStatusMessage(`Некорректное условие: ${problem}`);
-                        return;
-                    }
-                    this.onEditEdgeCondition(edge, input.value.trim());
-                });
-                row.append(input, applyBtn);
-            }
-
-            const deleteBtn = document.createElement('button');
-            deleteBtn.className = 'danger';
-            deleteBtn.textContent = '✕';
-            deleteBtn.title = 'Удалить переход';
-            deleteBtn.addEventListener('click', () => {
-                this.onDeleteEdgeAction(edge);
-                this.hideInfo();
-            });
-            row.appendChild(deleteBtn);
             info.appendChild(row);
         }
 

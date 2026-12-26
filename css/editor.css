@@ -781,3 +781,61 @@
     color: #556;
     font-style: italic;
 }
+
+/* ===== Condition constructor (edge inspector) ===== */
+
+.flow-mode-toggle {
+    display: inline-flex;
+    gap: 4px;
+}
+
+.flow-mode-btn.active {
+    background: #4a7bd0;
+    border-color: #4a7bd0;
+    color: #fff;
+}
+
+.flow-mode-btn:disabled {
+    opacity: 0.45;
+    cursor: not-allowed;
+}
+
+.flow-complex-note {
+    color: #8a6100;
+    background: #fff8e6;
+    border: 1px dashed #d9a300;
+    border-radius: 6px;
+    padding: 2px 8px;
+    font-size: 12px;
+}
+
+.flow-constructor {
+    display: contents;
+}
+
+.flow-clauses {
+    display: contents;
+}
+
+/* display:contents would override the hidden attribute — force it here */
+.flow-constructor[hidden],
+.flow-raw-pane[hidden] {
+    display: none !important;
+}
+
+.flow-clause-row {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    flex-wrap: wrap;
+}
+
+.flow-condition-preview {
+    color: #556;
+    font-style: italic;
+    font-size: 12px;
+}
+
+.flow-edge-open-btn {
+    text-align: left;
+}
