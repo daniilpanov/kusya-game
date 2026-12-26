@@ -330,18 +330,67 @@ export class FlowGraphView {
             };
             const OP_LABELS = { '==': 'равно', '!=': 'не равно', '>': 'больше', '<': 'меньше', '>=': 'больше или равно', '<=': 'меньше или равно' };
 
+            // One operand editor for either side: a single type select
+            // (Значение / Переменная / Стат) + the value control it implies.
+            const makeOperandControls = (operand, assign) => {
+                const box = document.createElement('span');
+                box.className = 'flow-operand-controls';
+
+                const typeSelect = document.createElement('select');
+                typeSelect.className = 'flow-operand-type';
+                typeSelect.append(
+                    new Option('Значение', 'literal'),
+                    new Option('Переменная', 'var'),
+                    new Option('Стат', 'stats'));
+                typeSelect.value = operand.source ?? 'literal';
+
+                const defaultsFor = type => type === 'literal'
+                    ? { type: 'literal', kind: 'string', value: '' }
+                    : {
+                        type: 'source', source: type,
+                        name: type === 'stats'
+                            ? (Object.keys(data.statNames ?? {})[0] ?? '')
+                            : (data.variableNames?.[0] ?? ''),
+                    };
+
+                typeSelect.addEventListener('change', () => {
+                    assign(defaultsFor(typeSelect.value));
+                    renderClauses();
+                    syncPreview();
+                });
+                box.appendChild(typeSelect);
+
+                if (operand.source) {
+                    const nameSelect = makeNameSelect(operand.source, operand.name);
+                    nameSelect.addEventListener('change', () => {
+                        operand.name = nameSelect.value;
+                        syncPreview();
+                    });
+                    box.appendChild(nameSelect);
+                } else {
+                    const valueInput = document.createElement('input');
+                    valueInput.type = 'text';
+                    valueInput.className = 'flow-condition-input';
+                    valueInput.placeholder = 'значение, напр. 5 или "да"';
+                    valueInput.value = operand.value ?? '';
+                    valueInput.addEventListener('input', () => {
+                        operand.value = valueInput.value;
+                        const v = valueInput.value.trim();
+                        operand.kind = /^-?\d+(\.\d+)?$/.test(v)
+                            ? 'number'
+                            : (v === 'true' || v === 'false' ? 'bool' : 'string');
+                        syncPreview();
+                    });
+                    box.appendChild(valueInput);
+                }
+                return box;
+            };
+
             const renderClauses = () => {
                 clausesBox.innerHTML = '';
                 ctorModel.clauses.forEach((clause, index) => {
                     const row = document.createElement('span');
                     row.className = 'flow-clause-row';
-
-                    const leftSource = document.createElement('select');
-                    leftSource.className = 'flow-source-select';
-                    leftSource.title = 'Источник левого операнда';
-                    leftSource.append(new Option('Переменная', 'var'), new Option('Стат', 'stats'));
-                    leftSource.value = clause.left.source;
-                    const leftName = makeNameSelect(clause.left.source, clause.left.name);
 
                     const opSelect = document.createElement('select');
                     opSelect.className = 'flow-op-select';
@@ -349,81 +398,16 @@ export class FlowGraphView {
                     for (const op of COMPARISON_OPS)
                         opSelect.appendChild(new Option(OP_LABELS[op], op));
                     opSelect.value = clause.op;
-
-                    const rightType = document.createElement('select');
-                    rightType.className = 'flow-right-type';
-                    rightType.title = 'Правый операнд: значение или источник';
-                    rightType.append(new Option('Значение', 'literal'), new Option('Переменная/стат', 'source'));
-                    rightType.value = clause.right.source ? 'source' : 'literal';
-
-                    leftSource.addEventListener('change', () => {
-                        const names = nameOptionsFor(leftSource.value);
-                        clause.left = {
-                            type: 'source', source: leftSource.value,
-                            name: names[0]?.value ?? '',
-                        };
-                        renderClauses();
-                        syncPreview();
-                    });
-                    leftName.addEventListener('change', () => {
-                        clause.left.name = leftName.value;
-                        syncPreview();
-                    });
                     opSelect.addEventListener('change', () => {
                         clause.op = opSelect.value;
                         syncPreview();
                     });
-                    rightType.addEventListener('change', () => {
-                        clause.right = rightType.value === 'source'
-                            ? { type: 'source', source: 'var', name: data.variableNames?.[0] ?? '' }
-                            : { type: 'literal', kind: 'string', value: '' };
-                        renderClauses();
-                        syncPreview();
-                    });
 
-                    row.append(leftSource, leftName, opSelect, rightType);
-
-                    if (clause.right.source) {
-                        const rightSource = document.createElement('select');
-                        rightSource.className = 'flow-source-select';
-                        rightSource.title = 'Источник правого операнда';
-                        rightSource.append(new Option('Переменная', 'var'), new Option('Стат', 'stats'));
-                        rightSource.value = clause.right.source;
-                        const rightName = makeNameSelect(clause.right.source, clause.right.name);
-                        rightSource.addEventListener('change', () => {
-                            const names = nameOptionsFor(rightSource.value);
-                            clause.right = {
-                                type: 'source', source: rightSource.value,
-                                name: names[0]?.value ?? '',
-                            };
-                            renderClauses();
-                            syncPreview();
-                        });
-                        rightName.addEventListener('change', () => {
-                            clause.right.name = rightName.value;
-                            syncPreview();
-                        });
-                        row.append(rightSource, rightName);
-                    } else {
-                        const rightValue = document.createElement('input');
-                        rightValue.type = 'text';
-                        rightValue.className = 'flow-condition-input';
-                        rightValue.placeholder = 'значение, напр. 5 или "да"';
-                        rightValue.value = clause.right.value ?? '';
-                        rightValue.addEventListener('input', () => {
-                            clause.right.value = rightValue.value;
-                            // Typed literals infer their kind (10 -> number,
-                            // true -> bool, anything else -> string), while
-                            // literals parsed from existing expressions keep
-                            // the kind they were written with.
-                            const v = rightValue.value.trim();
-                            clause.right.kind = /^-?\d+(\.\d+)?$/.test(v)
-                                ? 'number'
-                                : (v === 'true' || v === 'false' ? 'bool' : 'string');
-                            syncPreview();
-                        });
-                        row.appendChild(rightValue);
-                    }
+                    row.append(
+                        makeOperandControls(clause.left, next => { clause.left = next; }),
+                        opSelect,
+                        makeOperandControls(clause.right, next => { clause.right = next; }),
+                    );
 
                     if (ctorModel.clauses.length > 1) {
                         const delBtn = document.createElement('button');
@@ -456,10 +440,9 @@ export class FlowGraphView {
 
             const rawPane = document.createElement('span');
             rawPane.className = 'flow-raw-pane';
-            conditionInput = document.createElement('input');
-            conditionInput.type = 'text';
+            conditionInput = document.createElement('textarea');
+            conditionInput.rows = 3;
             conditionInput.className = 'flow-condition-input';
-            conditionInput.placeholder = 'ans1 == "4"';
             conditionInput.setAttribute('list', 'varsList');
             conditionInput.value = pending ? '' : (edge.label ?? '');
             conditionInput.title = 'Условие перехода (выражение)';
@@ -581,7 +564,8 @@ export class FlowGraphView {
             conditionInput?.select?.();
         }
         conditionInput?.addEventListener('keydown', event => {
-            if (event.key === 'Enter') {
+            // Textarea: plain Enter is a newline; Ctrl/Cmd+Enter applies.
+            if (event.key === 'Enter' && (event.ctrlKey || event.metaKey)) {
                 event.preventDefault();
                 apply();
             }
