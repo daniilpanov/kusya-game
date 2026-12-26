@@ -290,6 +290,12 @@ resources/games/<game_id>/
 | Метод | Путь | Назначение |
 |---|---|---|
 | GET | `/api/games` | список игр (сканирует `resources/games/*`, читает `info.json`) |
+| POST | `/api/games` | создать игру: body `{id,title,description?,language?}` — скаффолд папок, дефолтные v2-шаблоны, дескриптор и сцена-заглушка |
+| DELETE | `/api/games/{gameId}` | удалить игру (rename в staging + рекурсивное удаление) |
+| POST | `/api/games/{gameId}/info` | название/описание игры (`config/info.json`) |
+| POST | `/api/games/{gameId}/duplicate` | дублировать игру: body `{newId,title?}` |
+| GET | `/api/games/{gameId}/archive` | скачать игру `.zip` (без `*.bak`) |
+| POST | `/api/games/{gameId}/assets` | загрузка ассета (multipart): `kind=background` → `bg/<файл>` + регистрация в дескрипторе; `kind=sprite` (+`person`, `name`=эмоция) → `sprites/<person>/<emotion>.<ext>` + регистрация персонажа; `kind=template` (+`slot`=dialog/choices/sceneTitle/styles) → корень игры; `kind=misc` → `misc/<файл>`. `replace=1` — перезапись |
 | POST | `/api/games/{gameId}/scenes/{file}` | перезапись файла сцены (body `{"content": "<act текст>"}`) |
 
 Правила write-эндпоинта (dev-only, без auth): перезаписываются только **существующие** файлы `resources/games/<gameId>/scenes/*.act`; `basename` + `realpath` против path traversal; атомарная запись (tmp+rename) с одноразовым бэкапом `<file>.bak`.
@@ -300,5 +306,9 @@ resources/games/<game_id>/
 
 ```bash
 docker compose up -d       # http://localhost:8080
-php -S localhost:8080 router.php   # без Docker (API работает через роутер, БД не нужна)
+# без Docker (нужны -d флаги: дефолтный upload-лимит PHP 2M не пускает фоны по 4MB;
+# для Apache тот же лимит задан в .user.ini в корне репо)
+php -d upload_max_filesize=32M -d post_max_size=32M -S localhost:8080 router.php
 ```
+
+Управление играми в редакторе (шапка): «+ Игра» (создание), «✎ Описание», «⧉ Дублировать», «⤓ Архив», «🗑 Удалить»; загрузка ассетов — кнопки «+» у палитры фонов и персонажей в тулбаре сцены (модалка с типом ассета). Дескриптор правится сервером через канонический round-trip (`api/descriptor.php` — подмножество TOML нашей схемы; регистрация фона при загрузке добавляет `position="static"`).
