@@ -31,23 +31,26 @@ export class SceneController {
         return this.doActionsGroup(index);
     }
 
-    _doActionsGroup(index) {
+    async _doActionsGroup(index) {
         const group = this.groups[index];
 
-        // Groups run strictly sequentially; nodes within a group run in parallel.
-        // A failed node does not affect its siblings: its error is isolated and reported via onActionError.
-        return Promise.allSettled(
-            group.actions.map(action =>
-                Promise.resolve()
-                    .then(() => this.actionsHandler(action))
-                    .catch(error => this.onActionError({
-                        sceneKey: this.sceneKey,
-                        groupKey: group.key,
-                        action,
-                        error,
-                    }))
-            )
-        );
+        // Groups and actions within a group run strictly sequentially.
+        // A failed action does not affect its siblings: its error is isolated
+        // and reported via onActionError, then execution continues.
+        // Nested groups report their own failures internally and resolve,
+        // so they are not reported again here.
+        for (const action of group.actions) {
+            try {
+                await this.actionsHandler(action);
+            } catch (error) {
+                this.onActionError({
+                    sceneKey: this.sceneKey,
+                    groupKey: group.key,
+                    action,
+                    error,
+                });
+            }
+        }
     }
 
     _defaultActionErrorHandler({ sceneKey, groupKey, action, error }) {

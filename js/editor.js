@@ -16,6 +16,10 @@ import {
     moveAction,
     findGroupKeyError,
 } from '#/lib/act/ast-editor.js';
+import { LiveStageView } from '#/editor-stage.js';
+import { resolveDragDestination, applyDragDestination, setActionPersonSprite, actionPersonId } from '#/lib/scene/drag-binding.js';
+import { buildStageSnapshot } from '#/lib/scene/stage-state.js';
+import { buildEditorContext } from '#/editor-context.js';
 
 export class ScenesEditor {
     constructor() {
@@ -31,6 +35,8 @@ export class ScenesEditor {
         this.selectedGroupIdx = -1;
         this.rawMode = new WeakSet();
         this.cardToAction = new WeakMap();
+        this.cardForm = new WeakMap();
+        this.editorContext = null;
 
         this.$gameSelect = document.getElementById('gameSelect');
         this.$sceneSelect = document.getElementById('sceneSelect');
@@ -43,6 +49,43 @@ export class ScenesEditor {
         this.$actionsList = document.getElementById('actionsList');
         this.$currentGroupKey = document.getElementById('currentGroupKey');
         this.$paletteList = document.getElementById('paletteList');
+        this.$stageToggleBtn = document.getElementById('stageToggleBtn');
+        this.$stageWrap = document.getElementById('stageWrap');
+        this.$stageBox = document.getElementById('stageBox');
+        this.$stageToolbarBg = document.getElementById('stageBgPalette');
+        this.$stageToolbarPersons = document.getElementById('stagePersonPalette');
+        this.$stageInspector = document.getElementById('stageInspector');
+        this.$stageTimeline = document.getElementById('stageTimeline');
+        this.mode = 'cards';
+        this.stageCursor = { groupIndex: 0, actionIndex: -1 };
+        this._undoStack = [];
+        this._redoStack = [];
+
+        this.stageView = new LiveStageView({
+            els: {
+                toolbarBg: this.$stageToolbarBg,
+                toolbarPersons: this.$stageToolbarPersons,
+                stageBox: this.$stageBox,
+                inspector: this.$stageInspector,
+                timeline: this.$stageTimeline,
+            },
+            getData: () => ({
+                ast: this.ast,
+                descriptor: this.descriptor,
+                editorContext: this.ensureEditorContext(),
+                contextKey: `${this.game?.resource ?? ''}|${this.sceneFileName}`,
+                cursor: this.stageCursor,
+            }),
+            onCursorChange: (g, a) => this.onStageCursorChange(g, a),
+            onDragEnd: (...args) => this.onStageDragEnd(...args),
+            onInsertPerson: (...args) => this.onStageInsertPerson(...args),
+            onSetBackground: bg => this.onStageSetBackground(bg),
+            onHidePerson: personId => this.onStageHidePerson(personId),
+            onApplyOverlayEdit: (source, patch) => this.onStageApplyOverlayEdit(source, patch),
+            onChangePersonSprite: (personId, sprite) => this.onStageChangePersonSprite(personId, sprite),
+            onStatus: message => this.setStatus(message),
+        });
+
     }
 
     async init() {
@@ -55,6 +98,20 @@ export class ScenesEditor {
 
         this.bindPaletteDropTargets();
         this.renderPalette();
+
+        this.$stageToggleBtn.addEventListener('click', () =>
+            this.setMode(this.mode === 'stage' ? 'cards' : 'stage'));
+
+        document.addEventListener('keydown', event => {
+            const isUndo = (event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'z' && !event.shiftKey;
+            const isRedo = (event.ctrlKey || event.metaKey)
+                && ((event.key.toLowerCase() === 'z' && event.shiftKey) || event.key.toLowerCase() === 'y');
+            if (!isUndo && !isRedo) return;
+            const target = event.target;
+            if (target?.closest?.('input,textarea,select,[contenteditable]') || target?.isContentEditable) return;
+            if (isRedo ? this.redo() : this.undo())
+                event.preventDefault();
+        });
 
         await this.loadGames();
     }
@@ -81,6 +138,7 @@ export class ScenesEditor {
 
     async loadGame(gameResource) {
         this.game = this.games.find(game => game.resource === gameResource) ?? null;
+        this.editorContext = null;
         this.resetScene();
 
         if (!this.game) return;
@@ -96,16 +154,28 @@ export class ScenesEditor {
         this.$sceneSelect.disabled = sceneKeys.length === 0;
     }
 
+    ensureEditorContext() {
+        if (!this.editorContext)
+            this.editorContext = buildEditorContext(this.descriptor, this.game?.resource);
+        return this.editorContext;
+    }
+
     resetScene() {
         this.ast = null;
         this.sceneKey = null;
         this.selectedGroupIdx = -1;
+        this.stageCursor = { groupIndex: 0, actionIndex: -1 };
+        this._undoStack = [];
+        this._redoStack = [];
+        this.stageView.selectedPersonId = null;
         this.$sceneSelect.innerHTML = '<option value="">Сначала выберите игру</option>';
         this.$sceneSelect.disabled = true;
         this.$exportBtn.disabled = true;
         this.$saveBtn.disabled = true;
         this.$addGroupBtn.disabled = true;
         this.$addActionBtn.disabled = true;
+        this.$stageToggleBtn.disabled = true;
+        this.setMode('cards');
         this.renderGroups();
         this.renderActions();
     }
@@ -125,13 +195,24 @@ export class ScenesEditor {
         this.ast = new ActParser({ content }).parse();
 
         this.selectedGroupIdx = this.ast.groups.length ? 0 : -1;
+        this.stageCursor = {
+            groupIndex: 0,
+            actionIndex: this.ast.groups[0]?.actions.length ? 0 : -1,
+        };
+        this._undoStack = [];
+        this._redoStack = [];
+        this.stageView.selectedPersonId = null;
         this.$sceneSelect.value = sceneKey;
         this.$exportBtn.disabled = false;
         this.$saveBtn.disabled = false;
         this.$addGroupBtn.disabled = false;
+        this.$stageToggleBtn.disabled = false;
         this.setStatus(`Сцена "${sceneKey}" загружена`, 'success');
         this.renderGroups();
         this.renderActions();
+        // The live scene is the primary editor surface; cards remain one
+        // click away for non-visual actions (expressions, transitions).
+        this.setMode('stage');
     }
 
     requireAst() {
@@ -195,8 +276,230 @@ export class ScenesEditor {
 
     selectGroup(index) {
         this.selectedGroupIdx = index;
+        this.stageCursor.groupIndex = index;
+        const group = this.ast?.groups[index];
+        if (!group)
+            this.stageCursor.actionIndex = -1;
+        else if (this.stageCursor.actionIndex >= group.actions.length)
+            this.stageCursor.actionIndex = group.actions.length - 1;
         this.renderGroups();
         this.renderActions();
+        if (this.mode === 'stage')
+            this.stageView.render();
+    }
+
+    setMode(mode) {
+        if (mode === this.mode) return;
+        if (mode === 'stage' && !this.ast) return;
+
+        this.mode = mode;
+        const stage = mode === 'stage';
+        document.querySelector('.editor-layout').classList.toggle('hidden', stage);
+        this.$stageWrap.classList.toggle('hidden', !stage);
+        this.$stageToggleBtn.textContent = stage ? '☰ Карточки' : '🎬 Сцена';
+
+        if (stage) {
+            this.stageView.show();
+            // On narrow screens the stage sits below the header/toolbars;
+            // bring it into view instead of leaving the user at the top.
+            this.$stageWrap.scrollIntoView({ block: 'start' });
+        } else
+            this.stageView.hide();
+    }
+
+
+    pushHistory() {
+        if (!this.ast) return;
+        this._undoStack.push(JSON.stringify(this.ast.groups));
+        if (this._undoStack.length > 50)
+            this._undoStack.shift();
+        this._redoStack = [];
+    }
+
+    _clampStageCursor() {
+        const groups = this.ast?.groups ?? [];
+        if (this.stageCursor.groupIndex >= groups.length)
+            this.stageCursor.groupIndex = groups.length - 1;
+        if (this.stageCursor.groupIndex < 0) {
+            this.stageCursor.groupIndex = 0;
+            this.stageCursor.actionIndex = -1;
+            return;
+        }
+        const group = groups[this.stageCursor.groupIndex];
+        if (!group || this.stageCursor.actionIndex >= group.actions.length)
+            this.stageCursor.actionIndex = group ? group.actions.length - 1 : -1;
+    }
+
+    undo() {
+        if (!this.ast || !this._undoStack.length) return false;
+        this._redoStack.push(JSON.stringify(this.ast.groups));
+        this.ast.groups = JSON.parse(this._undoStack.pop());
+        if (this.selectedGroupIdx >= this.ast.groups.length)
+            this.selectedGroupIdx = this.ast.groups.length - 1;
+        this._clampStageCursor();
+        this.renderGroups();
+        this.renderActions();
+        this.stageView.render();
+        this.setStatus('Отменено');
+        return true;
+    }
+
+    redo() {
+        if (!this.ast || !this._redoStack.length) return false;
+        this._undoStack.push(JSON.stringify(this.ast.groups));
+        this.ast.groups = JSON.parse(this._redoStack.pop());
+        if (this.selectedGroupIdx >= this.ast.groups.length)
+            this.selectedGroupIdx = this.ast.groups.length - 1;
+        this._clampStageCursor();
+        this.renderGroups();
+        this.renderActions();
+        this.stageView.render();
+        this.setStatus('Повторено');
+        return true;
+    }
+
+    _stageRerender() {
+        this.renderGroups();
+        this.renderActions();
+        this.stageView.render();
+    }
+
+    onStageCursorChange(groupIndex, actionIndex) {
+        this.stageCursor = { groupIndex, actionIndex };
+        this.selectedGroupIdx = groupIndex;
+        this.renderGroups();
+        this.renderActions();
+        this.stageView.render();
+    }
+
+    onStageDragEnd(personId, spriteId, x, y) {
+        if (!this.ast) return;
+        this.pushHistory();
+        const dest = resolveDragDestination(this.ast.groups, this.stageCursor, personId, spriteId, x, y);
+        if (!applyDragDestination(this.ast.groups, dest)) {
+            this._undoStack.pop();
+            this.setStatus('Не удалось применить позицию', 'error');
+            return;
+        }
+        if (dest.type === 'insert-move' && this.stageCursor.actionIndex >= 0)
+            this.stageCursor.actionIndex++;
+        this._stageRerender();
+        this.setStatus(`Позиция ${personId}: X ${dest.args[dest.args.length - 2]}, Y ${dest.args[dest.args.length - 1]}`);
+    }
+
+    onStageInsertPerson(personSprite, x, y) {
+        if (!this.ast) return;
+        const group = this.ast.groups[this.stageCursor.groupIndex];
+        if (!group)
+            return this.setStatus('Сначала выберите группу', 'error');
+        this.pushHistory();
+        const pos = this.stageCursor.actionIndex >= 0
+            ? Math.min(this.stageCursor.actionIndex, group.actions.length)
+            : group.actions.length;
+        insertAction(group, pos, createAction('showPersonSprite',
+            [personSprite, false, Number(x), Number(y)]));
+        this.stageCursor = { groupIndex: this.stageCursor.groupIndex, actionIndex: pos };
+        this._stageRerender();
+        this.setStatus(`Персонаж ${personSprite} добавлен на сцену`);
+    }
+
+    onStageSetBackground(bgKey) {
+        if (!this.ast) return;
+        this.pushHistory();
+        const snap = buildStageSnapshot(this.ast.groups, this.stageCursor, {});
+        const src = snap.backgroundSource;
+        if (src) {
+            this.ast.groups[src.groupIndex].actions[src.actionIndex].args[0] = bgKey;
+        } else {
+            const group = this.ast.groups[this.stageCursor.groupIndex];
+            if (!group) {
+                this._undoStack.pop();
+                this.setStatus('Сначала выберите группу', 'error');
+                return;
+            }
+            insertAction(group, 0, createAction('setBackground', [bgKey]));
+        }
+        this._stageRerender();
+        this.setStatus(`Фон: ${bgKey}`);
+    }
+
+    onStageHidePerson(personId) {
+        if (!this.ast) return;
+        const group = this.ast.groups[this.stageCursor.groupIndex];
+        if (!group)
+            return this.setStatus('Сначала выберите группу', 'error');
+        this.pushHistory();
+        // Insert BEFORE the cursor action and move the cursor onto the
+        // hidePerson, so the snapshot at the cursor actually hides the
+        // person (inserting after would keep them visible here).
+        const pos = this.stageCursor.actionIndex >= 0
+            ? Math.min(this.stageCursor.actionIndex, group.actions.length)
+            : 0;
+        insertAction(group, pos, createAction('hidePerson', [personId]));
+        this.stageCursor = { groupIndex: this.stageCursor.groupIndex, actionIndex: pos };
+        this._stageRerender();
+        this.setStatus(`Персонаж ${personId} скрыт`);
+    }
+
+    onStageChangePersonSprite(personId, newPersonSprite) {
+        if (!this.ast) return;
+        this.pushHistory();
+        const g = this.stageCursor.groupIndex;
+        const a = this.stageCursor.actionIndex;
+        const cur = this.ast.groups[g]?.actions[a];
+        const rewritten = cur && actionPersonId(cur) === personId
+            ? setActionPersonSprite(cur, newPersonSprite)
+            : null;
+        if (rewritten) {
+            cur.args = rewritten;
+        } else {
+            const snap = buildStageSnapshot(this.ast.groups, this.stageCursor, {});
+            const entry = snap.persons[personId];
+            const group = this.ast.groups[g];
+            if (!group) {
+                this._undoStack.pop();
+                return;
+            }
+            const pos = a >= 0 ? Math.min(a, group.actions.length) : group.actions.length;
+            insertAction(group, pos, createAction('showPersonSprite',
+                [newPersonSprite, false, entry?.x ?? 0.5, entry?.y ?? 0.5]));
+            if (a >= 0)
+                this.stageCursor.actionIndex = a + 1;
+        }
+        this._stageRerender();
+        this.setStatus(`Спрайт персонажа ${personId}: ${newPersonSprite}`);
+    }
+
+    onStageApplyOverlayEdit(source, patch) {
+        if (!this.ast || !source) return;
+        const action = this.ast.groups[source.groupIndex]?.actions[source.actionIndex];
+        if (!action) return;
+        const spec = describeAction(action.name);
+        if (!spec)
+            return this.setStatus(`Неизвестный экшн "${action.name}"`, 'error');
+        const conv = argsToFormValues(spec, action.args);
+        if (!conv.ok)
+            return this.setStatus(`Нельзя редактировать: ${conv.error ?? 'неподдерживаемый экшн'}`, 'error');
+        this.pushHistory();
+        try {
+            const values = { ...conv.values };
+            let restValues = [];
+            if (spec.rest) {
+                const restKey = spec.rest.key;
+                restValues = patch[restKey] !== undefined ? [...patch[restKey]] : (values[restKey] ?? []);
+                delete values[restKey];
+            }
+            for (const [key, value] of Object.entries(patch))
+                if (!(spec.rest && key === spec.rest.key))
+                    values[key] = value;
+            action.args = formValuesToArgs(spec, values, restValues);
+        } catch (error) {
+            this._undoStack.pop();
+            this.setStatus(`Не удалось применить правку: ${error.message}`, 'error');
+            return;
+        }
+        this._stageRerender();
+        this.setStatus('Изменения применены');
     }
 
     addAction() {
@@ -425,6 +728,9 @@ export class ScenesEditor {
             fieldsBox.appendChild(fieldRow.wrap);
         }
 
+        // setRestValues stays null for actions without rest variants
+        let setRestValues = null;
+
         if (restContainer) {
             const restLabel = document.createElement('div');
             restLabel.className = 'field-label';
@@ -453,12 +759,20 @@ export class ScenesEditor {
             addBtn.textContent = '+ вариант';
             addBtn.addEventListener('click', () => { addVariant(''); collectAndApply(); });
 
+            setRestValues = newValues => {
+                restContainer.innerHTML = '';
+                for (const value of (newValues.length ? newValues : ['']))
+                    addVariant(value);
+                collectAndApply();
+            };
+
             const restBox = document.createElement('div');
             restBox.append(restLabel, restContainer, addBtn);
             fieldsBox.appendChild(restBox);
         }
 
         card.appendChild(fieldsBox);
+        this.cardForm.set(card, { spec, inputs, restContainer, collectAndApply, setRestValues });
         return card;
     }
 
