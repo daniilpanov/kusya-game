@@ -28,34 +28,12 @@
             </select>
             <button id="exportBtn" disabled>Скачать .act</button>
             <button id="saveBtn" disabled title="Перезаписать файл сцены на сервере">Сохранить на сервер</button>
-            <button id="stageToggleBtn" disabled title="Живой редактор сцены">🎬 Сцена</button>
         </div>
     </header>
 
     <div id="statusBar" class="status-bar hidden"></div>
 
-    <main class="editor-layout">
-        <aside class="palette-panel">
-            <div class="panel-title">Палитра действий</div>
-            <div id="paletteList"></div>
-            <div class="palette-hint">Перетащите карточку в группу или кликните по ней</div>
-        </aside>
-
-        <aside class="groups-panel">
-            <div class="panel-title">Группы
-                <button id="addGroupBtn" disabled>+ Группа</button>
-            </div>
-            <ul id="groupsList"></ul>
-        </aside>
-
-        <section class="actions-panel">
-            <div class="panel-title">Экшны группы «<span id="currentGroupKey">—</span>»
-                <button id="addActionBtn" disabled>+ Экшн</button>
-            </div>
-            <div id="actionsList"></div>
-        </section>
-    </main>
-    <div id="stageWrap" class="stage-wrap hidden">
+    <div id="stageWrap" class="stage-wrap">
         <div class="stage-toolbar">
             <div class="stage-toolbar-group">
                 <span class="field-label">Фон:</span>
@@ -65,7 +43,11 @@
                 <span class="field-label">Персонажи (клик или перетащите на сцену):</span>
                 <div id="stagePersonPalette" class="stage-palette"></div>
             </div>
-            <button id="stageGraphToggleBtn" type="button" title="Граф переходов рядом со сценой">⬡ Граф</button>
+            <div class="stage-toolbar-group stage-action-picker-group">
+                <button id="stageAddActionBtn" type="button" title="Вставить действие в текущую группу">+ Действие</button>
+                <div id="stageActionPicker" class="stage-action-picker hidden"></div>
+            </div>
+            <button id="stageGraphToggleBtn" type="button" title="Граф переходов (модальное окно)">⬡ Граф</button>
         </div>
         <div class="stage-main">
             <div id="stageBox" class="stage-box"></div>

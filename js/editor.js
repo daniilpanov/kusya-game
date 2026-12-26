@@ -1,19 +1,16 @@
 import { Utils } from '#/utils.js';
 import { ActParser } from '#/lib/act/act-parser.js';
 import { ActSerializer } from '#/lib/act/act-serializer.js';
-import { getKnownActionNames } from '#/actions.js';
-import { describeAction, paletteByCategory, ACTION_CATEGORIES } from '#/action-specs.js';
-import { argsToFormValues, formValuesToArgs, defaultFormValues, FieldError } from '#/editor-fields.js';
+import { describeAction } from '#/action-specs.js';
+import { argsToFormValues, formValuesToArgs } from '#/editor-fields.js';
 import {
     createGroup,
     createAction,
     insertGroup,
     removeGroup,
-    moveGroup,
     renameGroupKey,
     insertAction,
     removeAction,
-    moveAction,
     findGroupKeyError,
 } from '#/lib/act/ast-editor.js';
 import { LiveStageView } from '#/editor-stage.js';
@@ -25,7 +22,6 @@ import { FlowGraphView } from '#/editor-graph.js';
 
 export class ScenesEditor {
     constructor() {
-        this.knownActions = getKnownActionNames();
         this.argFormatter = new ActSerializer();
 
         this.games = [];
@@ -35,23 +31,13 @@ export class ScenesEditor {
         this.sceneFileName = '';
         this.ast = null;
         this.selectedGroupIdx = -1;
-        this.rawMode = new WeakSet();
-        this.cardToAction = new WeakMap();
-        this.cardForm = new WeakMap();
         this.editorContext = null;
 
         this.$gameSelect = document.getElementById('gameSelect');
         this.$sceneSelect = document.getElementById('sceneSelect');
         this.$exportBtn = document.getElementById('exportBtn');
         this.$saveBtn = document.getElementById('saveBtn');
-        this.$addGroupBtn = document.getElementById('addGroupBtn');
-        this.$addActionBtn = document.getElementById('addActionBtn');
         this.$statusBar = document.getElementById('statusBar');
-        this.$groupsList = document.getElementById('groupsList');
-        this.$actionsList = document.getElementById('actionsList');
-        this.$currentGroupKey = document.getElementById('currentGroupKey');
-        this.$paletteList = document.getElementById('paletteList');
-        this.$stageToggleBtn = document.getElementById('stageToggleBtn');
         this.$stageWrap = document.getElementById('stageWrap');
         this.$stageBox = document.getElementById('stageBox');
         this.$stageToolbarBg = document.getElementById('stageBgPalette');
@@ -64,7 +50,6 @@ export class ScenesEditor {
         this.$stageGraphFitBtn = document.getElementById('stageGraphFitBtn');
         this.$panelFlowCanvas = document.getElementById('panelFlowCanvas');
         this.$panelFlowInfo = document.getElementById('panelFlowInfo');
-        this.mode = 'cards';
         this.stageCursor = { groupIndex: 0, actionIndex: -1 };
         this._undoStack = [];
         this._redoStack = [];
@@ -76,6 +61,8 @@ export class ScenesEditor {
                 stageBox: this.$stageBox,
                 inspector: this.$stageInspector,
                 timeline: this.$stageTimeline,
+                actionAddBtn: document.getElementById('stageAddActionBtn'),
+                actionPicker: document.getElementById('stageActionPicker'),
             },
             getData: () => ({
                 ast: this.ast,
@@ -92,6 +79,11 @@ export class ScenesEditor {
             onApplyOverlayEdit: (source, patch) => this.onStageApplyOverlayEdit(source, patch),
             onChangePersonSprite: (personId, sprite) => this.onStageChangePersonSprite(personId, sprite),
             onOpenGraphEdge: (g, a) => this.openStageGraphEdge(g, a),
+            onApplyActionArgs: (g, a, args) => this.onApplyActionArgs(g, a, args),
+            onInsertAction: name => this.onStageInsertAction(name),
+            onAddGroup: () => this.addGroup(),
+            onRenameGroup: i => this.renameGroup(i),
+            onDeleteGroup: i => this.deleteGroup(i),
             onStatus: message => this.setStatus(message),
         });
 
@@ -112,8 +104,7 @@ export class ScenesEditor {
                     actionIndex: this.ast.groups[index].actions.length ? 0 : -1,
                 };
                 this.selectedGroupIdx = index;
-                this.renderGroups();
-                this.renderActions();
+                this._stageRerender();
                 this.stageView.render();
                 this.panelFlowView.setActiveGroup(key);
             },
@@ -122,6 +113,14 @@ export class ScenesEditor {
             onDeleteEdgeAction: edge => this.deleteEdgeAction(edge),
             onEditEdgeCondition: (edge, condition) => this.editEdgeCondition(edge, condition),
             onRetargetEdge: (edge, newTarget) => this.retargetEdge(edge, newTarget),
+            onSelectAction: (key, actionIndex) => {
+                const index = this.ast?.groups.findIndex(group => String(group.key) === key);
+                if (index === undefined || index === -1) return;
+                this.stageCursor = { groupIndex: index, actionIndex };
+                this.selectedGroupIdx = index;
+                this.stageView.render();
+                this.panelFlowView.setActiveGroup(key);
+            },
             onStatusMessage: message => this.setStatus(message),
         });
     }
@@ -131,11 +130,7 @@ export class ScenesEditor {
         this.$sceneSelect.addEventListener('change', () => this.loadScene(this.$sceneSelect.value).catch(e => this.setStatus(e.message, 'error')));
         this.$exportBtn.addEventListener('click', () => this.exportScene());
         this.$saveBtn.addEventListener('click', () => this.saveScene().catch(e => this.setStatus(e.message, 'error')));
-        this.$addGroupBtn.addEventListener('click', () => this.addGroup());
-        this.$addActionBtn.addEventListener('click', () => this.addAction());
 
-        this.bindPaletteDropTargets();
-        this.renderPalette();
         // Panel graph starts lazily on first open: Drawflow measures its
         // canvas at start(), and starting it while hidden produced wires
         // piled at the top-left corner on first display.
@@ -145,9 +140,6 @@ export class ScenesEditor {
         this.$stageGraphFitBtn.addEventListener('click', () =>
             this.panelFlowView.fitToKey(this.currentFlowData()?.selectedGroupKey));
         this.$stageGraphBackdrop.addEventListener('click', () => this.toggleStageGraph(false));
-
-        this.$stageToggleBtn.addEventListener('click', () =>
-            this.setMode(this.mode === 'stage' ? 'cards' : 'stage'));
 
         document.addEventListener('keydown', event => {
             const isUndo = (event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'z' && !event.shiftKey;
@@ -224,12 +216,7 @@ export class ScenesEditor {
         this.$sceneSelect.disabled = true;
         this.$exportBtn.disabled = true;
         this.$saveBtn.disabled = true;
-        this.$addGroupBtn.disabled = true;
-        this.$addActionBtn.disabled = true;
-        this.$stageToggleBtn.disabled = true;
-        this.setMode('cards');
-        this.renderGroups();
-        this.renderActions();
+        this.stageView.render();
     }
 
     async loadScene(sceneKey) {
@@ -257,14 +244,8 @@ export class ScenesEditor {
         this.$sceneSelect.value = sceneKey;
         this.$exportBtn.disabled = false;
         this.$saveBtn.disabled = false;
-        this.$addGroupBtn.disabled = false;
-        this.$stageToggleBtn.disabled = false;
         this.setStatus(`Сцена "${sceneKey}" загружена`, 'success');
-        this.renderGroups();
-        this.renderActions();
-        // The live scene is the primary editor surface; cards remain one
-        // click away for non-visual actions (expressions, transitions).
-        this.setMode('stage');
+        this.stageView.show();
     }
 
     requireAst() {
@@ -282,10 +263,12 @@ export class ScenesEditor {
         if (error)
             return this.setStatus(error, 'error');
 
+        this.pushHistory();
         insertGroup(ast, ast.groups.length, createGroup(key.trim()));
-        this.selectedGroupIdx = ast.groups.length - 1;
-        this.renderGroups();
-        this.renderActions();
+        this.stageCursor = { groupIndex: ast.groups.length - 1, actionIndex: -1 };
+        this.selectedGroupIdx = this.stageCursor.groupIndex;
+        this._stageRerender();
+        this.setStatus(`Группа [${key.trim()}] добавлена`);
     }
 
     renameGroup(index) {
@@ -298,9 +281,10 @@ export class ScenesEditor {
         if (error)
             return this.setStatus(error, 'error');
 
+        this.pushHistory();
         renameGroupKey(ast.groups[index], key.trim());
-        this.renderGroups();
-        this.renderActions();
+        this._stageRerender();
+        this.setStatus(`Группа переименована в [${key.trim()}]`);
     }
 
     deleteGroup(index) {
@@ -308,55 +292,16 @@ export class ScenesEditor {
         if (!confirm(`Удалить группу "${ast.groups[index].key}" со всеми экшнами?`))
             return;
 
+        this.pushHistory();
         removeGroup(ast, index);
-        if (this.selectedGroupIdx >= ast.groups.length)
-            this.selectedGroupIdx = ast.groups.length - 1;
-        this.renderGroups();
-        this.renderActions();
-    }
-
-    moveGroupBy(index, delta) {
-        const ast = this.requireAst();
-        const target = index + delta;
-        if (target < 0 || target >= ast.groups.length) return;
-        moveGroup(ast, index, target);
-        if (this.selectedGroupIdx === index)
-            this.selectedGroupIdx = target;
-        this.renderGroups();
-        this.renderActions();
-    }
-
-    selectGroup(index) {
-        this.selectedGroupIdx = index;
-        this.stageCursor.groupIndex = index;
-        const group = this.ast?.groups[index];
-        if (!group)
-            this.stageCursor.actionIndex = -1;
-        else if (this.stageCursor.actionIndex >= group.actions.length)
-            this.stageCursor.actionIndex = group.actions.length - 1;
-        this.renderGroups();
-        this.renderActions();
-        if (this.mode === 'stage')
-            this.stageView.render();
-    }
-
-    setMode(mode) {
-        if (mode === this.mode) return;
-        if (mode === 'stage' && !this.ast) return;
-
-        this.mode = mode;
-        const stage = mode === 'stage';
-        document.querySelector('.editor-layout').classList.toggle('hidden', stage);
-        this.$stageWrap.classList.toggle('hidden', !stage);
-        this.$stageToggleBtn.textContent = stage ? '☰ Карточки' : '🎬 Сцена';
-
-        if (stage) {
-            this.stageView.show();
-            // On narrow screens the stage sits below the header/toolbars;
-            // bring it into view instead of leaving the user at the top.
-            this.$stageWrap.scrollIntoView({ block: 'start' });
-        } else
-            this.stageView.hide();
+        if (this.stageCursor.groupIndex >= ast.groups.length)
+            this.stageCursor = {
+                groupIndex: Math.max(0, ast.groups.length - 1),
+                actionIndex: -1,
+            };
+        this.selectedGroupIdx = this.stageCursor.groupIndex;
+        this._stageRerender();
+        this.setStatus('Группа удалена');
     }
 
 
@@ -389,8 +334,7 @@ export class ScenesEditor {
         if (this.selectedGroupIdx >= this.ast.groups.length)
             this.selectedGroupIdx = this.ast.groups.length - 1;
         this._clampStageCursor();
-        this.renderGroups();
-        this.renderActions();
+        this._stageRerender();
         this.stageView.render();
         this.setStatus('Отменено');
         return true;
@@ -403,25 +347,22 @@ export class ScenesEditor {
         if (this.selectedGroupIdx >= this.ast.groups.length)
             this.selectedGroupIdx = this.ast.groups.length - 1;
         this._clampStageCursor();
-        this.renderGroups();
-        this.renderActions();
+        this._stageRerender();
         this.stageView.render();
         this.setStatus('Повторено');
         return true;
     }
 
     _stageRerender() {
-        this.renderGroups();
-        this.renderActions();
+        this.refreshVarsDatalist();
         this.stageView.render();
+        this.panelFlowView.syncIfVisible();
     }
 
     onStageCursorChange(groupIndex, actionIndex) {
         this.stageCursor = { groupIndex, actionIndex };
         this.selectedGroupIdx = groupIndex;
-        this.renderGroups();
-        this.renderActions();
-        this.stageView.render();
+        this._stageRerender();
         const key = this.ast?.groups[groupIndex]?.key;
         if (key !== undefined) {
             this.panelFlowView.setActiveGroup(key);
@@ -556,6 +497,30 @@ export class ScenesEditor {
         this.setStatus(`Спрайт персонажа ${personId}: ${newPersonSprite}`);
     }
 
+    onApplyActionArgs(groupIndex, actionIndex, args) {
+        const action = this.ast?.groups[groupIndex]?.actions[actionIndex];
+        if (!action)
+            return;
+        this.pushHistory();
+        action.args = args;
+        this._stageRerender();
+    }
+
+    onStageInsertAction(name) {
+        if (!this.ast) return;
+        const group = this.ast.groups[this.stageCursor.groupIndex];
+        if (!group)
+            return this.setStatus('Сначала выберите группу на таймлайне', 'error');
+        this.pushHistory();
+        const pos = this.stageCursor.actionIndex >= 0
+            ? Math.min(this.stageCursor.actionIndex, group.actions.length)
+            : group.actions.length;
+        insertAction(group, pos, createAction(name));
+        this.stageCursor = { groupIndex: this.stageCursor.groupIndex, actionIndex: pos };
+        this._stageRerender();
+        this.setStatus(`Добавлено действие: ${describeAction(name)?.title ?? name}`);
+    }
+
     onStageApplyOverlayEdit(source, patch) {
         if (!this.ast || !source) return;
         const action = this.ast.groups[source.groupIndex]?.actions[source.actionIndex];
@@ -612,29 +577,15 @@ export class ScenesEditor {
         const index = this.ast?.groups.findIndex(group => String(group.key) === key);
         if (index === undefined || index === -1) return;
 
-        // Light update: rebuilding everything would interrupt canvas dragging
+        // Graph node selection drives the stage: cursor follows the group
+        // so the scene snapshot updates without leaving stage mode.
         this.selectedGroupIdx = index;
-        [...this.$groupsList.children].forEach((el, i) =>
-            el.classList.toggle('selected', i === index));
-        this.$currentGroupKey.textContent = this.ast.groups[index].key;
-
-        // In stage mode the graph is docked next to the scene: clicking a
-        // node moves the stage cursor there so the scene follows along.
-        if (this.mode === 'stage') {
-            this.stageCursor = {
-                groupIndex: index,
-                actionIndex: this.ast.groups[index].actions.length ? 0 : -1,
-            };
-            this.stageView.render();
-        }
+        this.stageCursor = {
+            groupIndex: index,
+            actionIndex: this.ast.groups[index].actions.length ? 0 : -1,
+        };
+        this.stageView.render();
         this.panelFlowView.setActiveGroup(key);
-    }
-
-    openGroupFromGraph(key) {
-        const index = this.ast?.groups.findIndex(group => String(group.key) === key);
-        if (index === undefined || index === -1) return;
-        this.setMode('cards');
-        this.selectGroup(index);
     }
 
     createGotoFromGraph(sourceKey, targetKey) {
@@ -642,8 +593,7 @@ export class ScenesEditor {
         if (!group) return;
 
         insertAction(group, group.actions.length, createAction('goto', [targetKey]));
-        this.renderGroups();
-        this.renderActions();
+        this._stageRerender();
         this.setStatus(`[${sourceKey}] → goto(${targetKey}) добавлен`);
     }
 
@@ -652,8 +602,7 @@ export class ScenesEditor {
         if (!group) return;
 
         insertAction(group, group.actions.length, createAction('if', [condition, targetKey]));
-        this.renderGroups();
-        this.renderActions();
+        this._stageRerender();
         this.setStatus(`[${sourceKey}] → if(${condition}): ${targetKey} добавлен`);
     }
 
@@ -667,8 +616,7 @@ export class ScenesEditor {
 
         this.pushHistory();
         removeAction(group, index);
-        this.renderGroups();
-        this.renderActions();
+        this._stageRerender();
         this.setStatus(`Переход из [${group.key}] удалён`);
     }
 
@@ -682,9 +630,7 @@ export class ScenesEditor {
 
         this.pushHistory();
         group.actions[index].args[0] = condition;
-        this.renderGroups();
-        this.renderActions();
-        if (this.mode === 'stage') this.stageView.render();
+        this._stageRerender();
         this.setStatus(`Условие перехода из [${group.key}]: ${condition}`);
     }
 
@@ -699,21 +645,8 @@ export class ScenesEditor {
         this.pushHistory();
         const args = group.actions[index].args;
         args[args.length - 1] = newTarget;
-        this.renderGroups();
-        this.renderActions();
-        if (this.mode === 'stage') this.stageView.render();
+        this._stageRerender();
         this.setStatus(`Переход из [${group.key}] теперь в [${newTarget}]`);
-    }
-
-    addAction() {
-        const ast = this.requireAst();
-        if (this.selectedGroupIdx === -1)
-            return this.setStatus('Сначала выберите группу', 'error');
-
-        const group = ast.groups[this.selectedGroupIdx];
-        insertAction(group, group.actions.length, createAction('end'));
-        this.renderGroups();
-        this.renderActions();
     }
 
     buildSceneText() {
@@ -781,447 +714,10 @@ export class ScenesEditor {
             datalist.appendChild(new Option(name));
     }
 
-    renderGroups() {
-        this.refreshVarsDatalist();
-        this.$groupsList.innerHTML = '';
-        this.$currentGroupKey.textContent = this.selectedGroupIdx >= 0 && this.ast
-            ? this.ast.groups[this.selectedGroupIdx]?.key : '—';
-
-        if (!this.ast) return;
-
-        this.ast.groups.forEach((group, index) => {
-            const item = document.createElement('li');
-            item.className = 'group-item' + (index === this.selectedGroupIdx ? ' selected' : '');
-
-            const keyEl = document.createElement('span');
-            keyEl.className = 'group-key';
-            keyEl.textContent = group.key;
-            keyEl.addEventListener('click', () => this.selectGroup(index));
-
-            const countEl = document.createElement('span');
-            countEl.className = 'group-actions-count';
-            countEl.textContent = String(group.actions.length);
-
-            const upBtn = this.makeIconBtn('↑', () => this.moveGroupBy(index, -1));
-            const downBtn = this.makeIconBtn('↓', () => this.moveGroupBy(index, 1));
-            const editBtn = this.makeIconBtn('✎', () => this.renameGroup(index));
-            const delBtn = this.makeIconBtn('✕', () => this.deleteGroup(index));
-
-            item.append(keyEl, countEl, upBtn, downBtn, editBtn, delBtn);
-            this.$groupsList.appendChild(item);
-        });
-
-        this.panelFlowView.syncIfVisible();
-    }
-
-    renderActions() {
-        this.$actionsList.innerHTML = '';
-        this.$addActionBtn.disabled = !(this.ast && this.selectedGroupIdx >= 0);
-        if (!this.ast || this.selectedGroupIdx === -1) {
-            this.$actionsList.appendChild(this.makeHint(this.ast
-                ? 'Выберите группу слева'
-                : 'Загрузите сцену для редактирования'));
-            return;
-        }
-
-        const group = this.ast.groups[this.selectedGroupIdx];
-        if (!group.actions.length)
-            this.$actionsList.appendChild(this.makeHint('Группа пуста — добавьте первый экшн'));
-
-        group.actions.forEach((action, index) =>
-            this.$actionsList.appendChild(this.buildActionCard(group, index)));
-    }
-
-    buildActionCard(group, index) {
-        const action = group.actions[index];
-        const spec = describeAction(action.name);
-        const conversion = spec && !this.rawMode.has(action)
-            ? argsToFormValues(spec, action.args)
-            : { ok: false };
-
-        let card;
-        if (spec && conversion.ok)
-            card = this.buildTypedCard(group, index, spec, conversion.values);
-        else
-            card = this.buildRawCard(group, index, spec ? null : `Неизвестный экшн "${action.name}"`);
-
-        this.cardToAction.set(card, action);
-        return card;
-    }
-
-    makeCardShell(group, index, badgeText) {
-        const card = document.createElement('div');
-        card.className = 'action-card';
-
-        const row = document.createElement('div');
-        row.className = 'action-row';
-
-        const order = document.createElement('span');
-        order.className = 'action-order';
-        order.textContent = `${index + 1}.`;
-
-        row.appendChild(order);
-        if (badgeText) {
-            const badge = document.createElement('span');
-            badge.className = 'action-badge';
-            badge.textContent = badgeText;
-            row.appendChild(badge);
-        }
-
-        const controls = document.createElement('span');
-        controls.className = 'action-controls';
-        controls.append(
-            this.makeIconBtn('↑', () => { moveAction(group, index, index - 1); this.renderActions(); }),
-            this.makeIconBtn('↓', () => { moveAction(group, index, index + 1); this.renderActions(); }),
-        );
-        row.appendChild(controls);
-
-        const errorEl = document.createElement('div');
-        errorEl.className = 'action-error';
-
-        card.append(row, errorEl);
-        return { card, row, errorEl };
-    }
-
-    buildTypedCard(group, index, spec, values) {
-        const action = group.actions[index];
-        const { card, row, errorEl } = this.makeCardShell(group, index, spec.title);
-        card.classList.add('typed');
-
-        const rawBtn = this.makeIconBtn('⌗', () => {
-            this.rawMode.add(action);
-            this.renderActions();
-        });
-        rawBtn.title = 'Редактировать как сырую строку';
-        row.querySelector('.action-controls').append(rawBtn,
-            this.makeIconBtn('✕', () => { removeAction(group, index); this.renderGroups(); this.renderActions(); }));
-
-        const inputs = {};
-        const restContainer = spec.rest ? document.createElement('div') : null;
-
-        const collectAndApply = () => {
-            try {
-                const restValues = restContainer
-                    ? [...restContainer.querySelectorAll('input')].map(input => input.value)
-                    : [];
-                action.args = formValuesToArgs(spec, inputs, restValues);
-                errorEl.textContent = '';
-                card.classList.remove('invalid');
-                this.renderGroups();
-            } catch (error) {
-                errorEl.textContent = error instanceof FieldError ? error.message : error.message;
-                card.classList.add('invalid');
-            }
-        };
-
-        const fieldsBox = document.createElement('div');
-        fieldsBox.className = 'action-fields';
-
-        for (const fieldSpec of spec.args ?? []) {
-            const fieldRow = this.makeTypedField(fieldSpec, values[fieldSpec.key], collectAndApply);
-            inputs[fieldSpec.key] = fieldRow.input;
-            fieldsBox.appendChild(fieldRow.wrap);
-        }
-
-        if (spec.trailingBool) {
-            const fieldRow = this.makeTypedField(
-                { ...spec.trailingBool, kind: 'bool' },
-                values[spec.trailingBool.key],
-                collectAndApply,
-            );
-            inputs[spec.trailingBool.key] = fieldRow.input;
-            fieldsBox.appendChild(fieldRow.wrap);
-        }
-
-        // setRestValues stays null for actions without rest variants
-        let setRestValues = null;
-
-        if (restContainer) {
-            const restLabel = document.createElement('div');
-            restLabel.className = 'field-label';
-            restLabel.textContent = `${spec.rest.label}:`;
-            restContainer.className = 'rest-fields';
-
-            const addVariant = value => {
-                const wrap = document.createElement('div');
-                wrap.className = 'field-row compact';
-                const input = document.createElement('input');
-                input.type = 'text';
-                input.placeholder = 'вариант ответа';
-                input.value = value ?? '';
-                input.addEventListener('change', collectAndApply);
-                const del = this.makeIconBtn('✕', () => { wrap.remove(); collectAndApply(); });
-                wrap.append(input, del);
-                restContainer.appendChild(wrap);
-            };
-
-            for (const variant of values[spec.rest.key] ?? [''])
-                addVariant(variant);
-
-            const addBtn = document.createElement('button');
-            addBtn.className = 'mini-btn';
-            addBtn.type = 'button';
-            addBtn.textContent = '+ вариант';
-            addBtn.addEventListener('click', () => { addVariant(''); collectAndApply(); });
-
-            setRestValues = newValues => {
-                restContainer.innerHTML = '';
-                for (const value of (newValues.length ? newValues : ['']))
-                    addVariant(value);
-                collectAndApply();
-            };
-
-            const restBox = document.createElement('div');
-            restBox.append(restLabel, restContainer, addBtn);
-            fieldsBox.appendChild(restBox);
-        }
-
-        card.appendChild(fieldsBox);
-        this.cardForm.set(card, { spec, inputs, restContainer, collectAndApply, setRestValues });
-        return card;
-    }
-
-    makeTypedField(fieldSpec, value, onChange) {
-        const wrap = document.createElement('div');
-        wrap.className = 'field-row';
-
-        const label = document.createElement('label');
-        label.className = 'field-label';
-        label.textContent = fieldSpec.label;
-        wrap.appendChild(label);
-
-        let input;
-        const options = this.descriptorSelectOptions(fieldSpec.kind);
-
-        if (Array.isArray(options)) {
-            input = document.createElement('select');
-            input.appendChild(new Option(fieldSpec.optional ? '—' : 'выберите…', ''));
-            for (const option of options)
-                input.appendChild(new Option(option.label, option.value));
-            if (value && !options.some(option => option.value === value))
-                input.appendChild(new Option(value, value));
-            input.value = value ?? '';
-        } else if (fieldSpec.kind === 'textarea') {
-            input = document.createElement('textarea');
-            input.rows = 2;
-            input.value = value ?? '';
-        } else if (fieldSpec.kind === 'expression') {
-            input = document.createElement('input');
-            input.type = 'text';
-            input.placeholder = 'выражение, напр. score + 1';
-            input.title = 'Вычисляется ExpressionsParser: числа, строки, переменные, операторы';
-            input.value = value ?? '';
-        } else if (fieldSpec.kind === 'bool') {
-            input = document.createElement('select');
-            input.appendChild(new Option('—', ''));
-            input.appendChild(new Option('да', 'true'));
-            input.appendChild(new Option('нет', 'false'));
-            input.value = value ?? '';
-        } else {
-            input = document.createElement('input');
-            input.type = 'text';
-            if (fieldSpec.kind === 'varName')
-                input.setAttribute('list', 'varsList');
-            input.value = value ?? '';
-        }
-
-        input.addEventListener('change', onChange);
-        wrap.appendChild(input);
-        return { wrap, input };
-    }
-
-    buildRawCard(group, index, unknownNote) {
-        const action = group.actions[index];
-        const { card, row, errorEl } = this.makeCardShell(group, index, unknownNote);
-        if (unknownNote)
-            card.classList.add('invalid');
-
-        const spec = describeAction(action.name);
-        if (spec && this.rawMode.has(action)) {
-            const typedBtn = this.makeIconBtn('▤', () => {
-                this.rawMode.delete(action);
-                this.renderActions();
-            });
-            typedBtn.title = 'Вернуться к типизированным полям';
-            row.querySelector('.action-controls').appendChild(typedBtn);
-        }
-
-        const nameInput = document.createElement('input');
-        nameInput.className = 'action-name';
-        nameInput.placeholder = 'имя экшна';
-        nameInput.value = action.name;
-        nameInput.setAttribute('list', 'knownActions');
-
-        const argsInput = document.createElement('input');
-        argsInput.className = 'action-args';
-        argsInput.placeholder = 'аргументы через запятую';
-        argsInput.value = action.args.map(arg => {
-            try { return this.argFormatter._serializeArg(arg); }
-            catch { return '?'; }
-        }).join(', ');
-
-        const delBtn = this.makeIconBtn('✕', () => { removeAction(group, index); this.renderGroups(); this.renderActions(); });
-        row.insertBefore(nameInput, row.querySelector('.action-controls'));
-        row.insertBefore(argsInput, row.querySelector('.action-controls'));
-        row.querySelector('.action-controls').appendChild(delBtn);
-
-        const apply = () => {
-            try {
-                const name = nameInput.value.trim();
-                if (!name)
-                    throw new Error('Пустое имя экшна');
-
-                action.name = name;
-                action.args = ActParser.parseArgs(argsInput.value);
-                errorEl.textContent = '';
-                card.classList.remove('invalid');
-                this.renderGroups();
-            } catch (error) {
-                errorEl.textContent = error.message;
-                card.classList.add('invalid');
-            }
-        };
-
-        nameInput.addEventListener('change', apply);
-        argsInput.addEventListener('change', apply);
-        return card;
-    }
-
-    descriptorSelectOptions(kind) {
-        const descriptor = this.descriptor ?? {};
-
-        switch (kind) {
-            case 'person': {
-                const options = [];
-                for (const [personKey, person] of Object.entries(descriptor.persons ?? {})) {
-                    const spriteKeys = ['default',
-                        ...Object.keys(person.sprites ?? {}).filter(key => key !== 'default')];
-                    for (const spriteKey of spriteKeys)
-                        options.push({ value: `${personKey}.${spriteKey}`, label: `${person.name || personKey} · ${spriteKey}` });
-                }
-                return options.length ? options : null;
-            }
-            case 'background':
-                return Object.keys(descriptor.backgrounds ?? {}).map(key => ({ value: key, label: key }));
-            case 'stat':
-                return Object.entries(descriptor.stats ?? {})
-                    .map(([key, stat]) => ({ value: key, label: stat.name || key }));
-            case 'sceneTarget':
-                return Object.keys(descriptor.scenes ?? {}).sort()
-                    .map(key => ({ value: key, label: `Сцена "${key}"` }));
-            case 'groupTarget':
-                return (this.ast?.groups ?? []).map(group => ({ value: group.key, label: `[${group.key}]` }));
-            default:
-                return null;
-        }
-    }
-
-    renderPalette() {
-        this.$paletteList.innerHTML = '';
-
-        for (const category of ACTION_CATEGORIES) {
-            const names = paletteByCategory()[category];
-            if (!names.length) continue;
-
-            const box = document.createElement('div');
-            box.className = 'palette-category';
-
-            const title = document.createElement('div');
-            title.className = 'palette-category-title';
-            title.textContent = category;
-            box.appendChild(title);
-
-            for (const name of names) {
-                const item = document.createElement('div');
-                item.className = 'palette-card';
-                item.draggable = true;
-                item.dataset.action = name;
-                item.textContent = describeAction(name).title;
-                item.title = `${name}(…) — перетащите в группу или кликните`;
-                item.addEventListener('dragstart', event => {
-                    event.dataTransfer.setData('text/plain', name);
-                    event.dataTransfer.effectAllowed = 'copy';
-                });
-                item.addEventListener('click', () => this.insertFromPalette(name));
-                box.appendChild(item);
-            }
-
-            this.$paletteList.appendChild(box);
-        }
-    }
-
-    insertFromPalette(name, atGroupIdx = this.selectedGroupIdx, atActionIdx = null) {
-        if (!this.ast || atGroupIdx < 0)
-            return this.setStatus('Сначала выберите группу', 'error');
-
-        const group = this.ast.groups[atGroupIdx];
-        const position = atActionIdx ?? group.actions.length;
-        insertAction(group, position, createAction(name));
-        this.selectedGroupIdx = atGroupIdx;
-        this.renderGroups();
-        this.renderActions();
-    }
-
-    bindPaletteDropTargets() {
-        const allowDrop = element => {
-            element.addEventListener('dragover', event => {
-                event.preventDefault();
-                event.dataTransfer.dropEffect = 'copy';
-                element.classList.add('drop-target');
-            });
-            element.addEventListener('dragleave', () => element.classList.remove('drop-target'));
-        };
-
-        allowDrop(this.$actionsList);
-        this.$actionsList.addEventListener('drop', event => {
-            event.preventDefault();
-            this.$actionsList.classList.remove('drop-target');
-            this.insertFromPalette(event.dataTransfer.getData('text/plain'));
-        });
-
-        // Drop on a specific card inserts before that card
-        this.$actionsList.addEventListener('dragover', event => {
-            const card = event.target.closest('.action-card');
-            this.$actionsList.querySelectorAll('.drop-before').forEach(el => el.classList.remove('drop-before'));
-            if (card) card.classList.add('drop-before');
-        }, true);
-        this.$actionsList.addEventListener('drop', event => {
-            const card = event.target.closest('.action-card');
-            if (!card) return;
-            event.preventDefault();
-            event.stopPropagation();
-            card.classList.remove('drop-before');
-            const group = this.ast?.groups[this.selectedGroupIdx];
-            const index = group ? group.actions.indexOf(this.cardToAction.get(card)) : -1;
-            if (index >= 0)
-                this.insertFromPalette(event.dataTransfer.getData('text/plain'), this.selectedGroupIdx, index);
-        }, true);
-    }
-
-    makeIconBtn(label, onClick) {
-        const btn = document.createElement('button');
-        btn.className = 'icon-btn';
-        btn.type = 'button';
-        btn.textContent = label;
-        btn.addEventListener('click', onClick);
-        return btn;
-    }
-
-    makeHint(text) {
-        const hint = document.createElement('div');
-        hint.className = 'empty-hint';
-        hint.textContent = text;
-        return hint;
-    }
 }
 
 const editor = new ScenesEditor();
 
-const datalist = document.createElement('datalist');
-datalist.id = 'knownActions';
-for (const name of editor.knownActions)
-    datalist.appendChild(new Option(name));
-document.body.appendChild(datalist);
 
 const varsDatalist = document.createElement('datalist');
 varsDatalist.id = 'varsList';
