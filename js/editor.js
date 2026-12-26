@@ -37,6 +37,13 @@ export class ScenesEditor {
         this.$sceneSelect = document.getElementById('sceneSelect');
         this.$exportBtn = document.getElementById('exportBtn');
         this.$saveBtn = document.getElementById('saveBtn');
+        this.$createGameBtn = document.getElementById('createGameBtn');
+        this.$editInfoBtn = document.getElementById('editInfoBtn');
+        this.$duplicateGameBtn = document.getElementById('duplicateGameBtn');
+        this.$archiveGameBtn = document.getElementById('archiveGameBtn');
+        this.$deleteGameBtn = document.getElementById('deleteGameBtn');
+        this.$uploadBgBtn = document.getElementById('uploadBgBtn');
+        this.$uploadSpriteBtn = document.getElementById('uploadSpriteBtn');
         this.$statusBar = document.getElementById('statusBar');
         this.$stageWrap = document.getElementById('stageWrap');
         this.$stageBox = document.getElementById('stageBox');
@@ -130,6 +137,13 @@ export class ScenesEditor {
         this.$sceneSelect.addEventListener('change', () => this.loadScene(this.$sceneSelect.value).catch(e => this.setStatus(e.message, 'error')));
         this.$exportBtn.addEventListener('click', () => this.exportScene());
         this.$saveBtn.addEventListener('click', () => this.saveScene().catch(e => this.setStatus(e.message, 'error')));
+        this.$createGameBtn.addEventListener('click', () => this.createGameFlow().catch(e => this.setStatus(e.message, 'error')));
+        this.$editInfoBtn.addEventListener('click', () => this.editInfoFlow().catch(e => this.setStatus(e.message, 'error')));
+        this.$duplicateGameBtn.addEventListener('click', () => this.duplicateGameFlow().catch(e => this.setStatus(e.message, 'error')));
+        this.$archiveGameBtn.addEventListener('click', () => this.archiveGameFlow());
+        this.$deleteGameBtn.addEventListener('click', () => this.deleteGameFlow().catch(e => this.setStatus(e.message, 'error')));
+        this.$uploadBgBtn.addEventListener('click', () => this.openAssetUpload('background'));
+        this.$uploadSpriteBtn.addEventListener('click', () => this.openAssetUpload('sprite'));
 
         // Panel graph starts lazily on first open: Drawflow measures its
         // canvas at start(), and starting it while hidden produced wires
@@ -165,14 +179,293 @@ export class ScenesEditor {
             }, 4000);
     }
 
-    async loadGames() {
+    async loadGames(selectResource = null) {
         const data = await Utils.fetchJSON('/api/games');
         this.games = data.games;
 
         this.$gameSelect.innerHTML = '';
         this.$gameSelect.appendChild(new Option('Выберите игру...', ''));
-        for (const game of this.games)
-            this.$gameSelect.appendChild(new Option(game.title || game.resource, game.resource));
+        for (const game of this.games) {
+            const lang = game.langs?.[0];
+            const label = game[lang]?.name || game.title
+                || game.resource.split('/').filter(Boolean).pop();
+            this.$gameSelect.appendChild(new Option(label, game.resource));
+        }
+        if (selectResource)
+            this.$gameSelect.value = selectResource;
+    }
+
+    currentGameId() {
+        return this.game ? this.game.resource.split('/').filter(Boolean).pop() : null;
+    }
+
+    // Header/toolbar game-management buttons: create is always available,
+    // the rest need a selected game (descriptor loaded for uploads).
+    manageGameButtons() {
+        const hasGame = !!this.game;
+        this.$editInfoBtn.disabled = !hasGame;
+        this.$duplicateGameBtn.disabled = !hasGame;
+        this.$archiveGameBtn.disabled = !hasGame;
+        this.$deleteGameBtn.disabled = !hasGame;
+        const canUpload = hasGame && !!this.descriptor;
+        this.$uploadBgBtn.disabled = !canUpload;
+        this.$uploadSpriteBtn.disabled = !canUpload;
+    }
+
+    // Native <dialog> form modal. fields: [{name,label,type:'text'|'textarea'|
+    // 'select'|'file'|'checkbox',options?,value?,accept?,required?,hint?,
+    // showWhen?:{field,values:[...]}}]. Resolves values object or null.
+    openFormModal(title, fields, submitLabel = 'OK') {
+        return new Promise(resolve => {
+            const dlg = document.createElement('dialog');
+            dlg.className = 'editor-form-dialog';
+
+            const form = document.createElement('form');
+            form.method = 'dialog';
+            const head = document.createElement('h3');
+            head.textContent = title;
+            form.appendChild(head);
+
+            const body = document.createElement('div');
+            body.className = 'editor-form-body';
+            form.appendChild(body);
+
+            const controls = {};
+            const rows = {};
+            for (const field of fields) {
+                const row = document.createElement('div');
+                row.className = 'field-row';
+                if (field.showWhen)
+                    row.dataset.showWhenField = field.showWhen.field;
+                const label = document.createElement('span');
+                label.className = 'field-label';
+                label.textContent = field.label;
+                row.appendChild(label);
+
+                let input;
+                if (field.type === 'select') {
+                    input = document.createElement('select');
+                    for (const opt of field.options ?? [])
+                        input.appendChild(new Option(opt.label, opt.value));
+                    input.value = field.value ?? '';
+                } else if (field.type === 'textarea') {
+                    input = document.createElement('textarea');
+                    input.rows = 3;
+                    input.value = field.value ?? '';
+                } else if (field.type === 'file') {
+                    input = document.createElement('input');
+                    input.type = 'file';
+                    if (field.accept)
+                        input.accept = field.accept;
+                } else if (field.type === 'checkbox') {
+                    input = document.createElement('input');
+                    input.type = 'checkbox';
+                    input.checked = !!field.value;
+                } else {
+                    input = document.createElement('input');
+                    input.type = 'text';
+                    input.value = field.value ?? '';
+                    if (field.placeholder)
+                        input.placeholder = field.placeholder;
+                }
+                if (field.hint)
+                    input.title = field.hint;
+                row.appendChild(input);
+                body.appendChild(row);
+                controls[field.name] = input;
+                rows[field.name] = row;
+            }
+
+            const syncVisibility = () => {
+                for (const field of fields) {
+                    if (!field.showWhen)
+                        continue;
+                    const ref = controls[field.showWhen.field];
+                    const refValue = ref?.type === 'checkbox' ? ref.checked : ref?.value;
+                    rows[field.name].style.display =
+                        field.showWhen.values.includes(refValue) ? '' : 'none';
+                }
+            };
+            for (const field of fields) {
+                if (field.type === 'select')
+                    controls[field.name]?.addEventListener('change', syncVisibility);
+            }
+            syncVisibility();
+
+            const buttons = document.createElement('div');
+            buttons.className = 'editor-form-buttons';
+            const submitBtn = document.createElement('button');
+            submitBtn.type = 'submit';
+            submitBtn.textContent = submitLabel;
+            const cancelBtn = document.createElement('button');
+            cancelBtn.type = 'button';
+            cancelBtn.textContent = 'Отмена';
+            buttons.append(submitBtn, cancelBtn);
+            form.appendChild(buttons);
+            dlg.appendChild(form);
+            document.body.appendChild(dlg);
+
+            let settled = false;
+            const settle = value => {
+                if (settled)
+                    return;
+                settled = true;
+                dlg.close();
+                resolve(value);
+            };
+            cancelBtn.addEventListener('click', () => settle(null));
+            dlg.addEventListener('cancel', () => settle(null));
+            dlg.addEventListener('close', () => dlg.remove());
+            form.addEventListener('submit', event => {
+                event.preventDefault();
+                const values = {};
+                for (const field of fields) {
+                    const input = controls[field.name];
+                    values[field.name] = field.type === 'file'
+                        ? (input.files?.[0] ?? null)
+                        : field.type === 'checkbox'
+                            ? input.checked
+                            : input.value;
+                }
+                settle(values);
+            });
+            dlg.showModal();
+            body.querySelector('input,textarea,select')?.focus();
+        });
+    }
+
+    async createGameFlow() {
+        const values = await this.openFormModal('Новая игра', [
+            { name: 'id', label: 'ID игры', placeholder: 'moja_igra', hint: 'Латиница, цифры, - и _; с неё начинается путь папки игры' },
+            { name: 'title', label: 'Название' },
+            { name: 'description', label: 'Описание', type: 'textarea' },
+        ], 'Создать игру');
+        if (!values)
+            return;
+        const data = await Utils.fetchJSON('/api/games', {
+            method: 'POST',
+            body: { id: values.id, title: values.title, description: values.description },
+        });
+        await this.loadGames(data.game.resource);
+        await this.loadGame(data.game.resource);
+        this.setStatus(`Игра «${values.title}» создана`, 'success');
+    }
+
+    async editInfoFlow() {
+        if (!this.game)
+            return;
+        const lang = this.game.langs?.[0] ?? 'RU';
+        const info = this.game[lang] ?? {};
+        const values = await this.openFormModal('Описание игры', [
+            { name: 'title', label: 'Название', value: info.name ?? '' },
+            { name: 'description', label: 'Описание', type: 'textarea', value: info.description ?? '' },
+        ], 'Сохранить');
+        if (!values)
+            return;
+        await Utils.fetchJSON(`/api/games/${this.currentGameId()}/info`, {
+            method: 'POST',
+            body: { title: values.title, description: values.description },
+        });
+        await this.loadGames(this.game.resource);
+        this.setStatus('Описание игры обновлено', 'success');
+    }
+
+    async duplicateGameFlow() {
+        if (!this.game)
+            return;
+        const lang = this.game.langs?.[0] ?? 'RU';
+        const values = await this.openFormModal('Дублировать игру', [
+            { name: 'newId', label: 'Новый ID', placeholder: 'moja_igra_copy' },
+            { name: 'title', label: 'Название копии', value: `${this.game[lang]?.name ?? ''} (копия)` },
+        ], 'Дублировать');
+        if (!values)
+            return;
+        const data = await Utils.fetchJSON(`/api/games/${this.currentGameId()}/duplicate`, {
+            method: 'POST',
+            body: { newId: values.newId, title: values.title },
+        });
+        await this.loadGames(data.game.resource);
+        await this.loadGame(data.game.resource);
+        this.setStatus(`Игра продублирована: ${values.newId}`, 'success');
+    }
+
+    archiveGameFlow() {
+        const id = this.currentGameId();
+        if (id)
+            window.open(`/api/games/${id}/archive`, '_blank');
+    }
+
+    async deleteGameFlow() {
+        if (!this.game)
+            return;
+        const lang = this.game.langs?.[0] ?? 'RU';
+        const name = this.game[lang]?.name || this.currentGameId();
+        if (!confirm(`Удалить игру «${name}» безвозвратно? Все файлы игры будут удалены.`))
+            return;
+        await Utils.fetchJSON(`/api/games/${this.currentGameId()}`, { method: 'DELETE' });
+        this.game = null;
+        this.resetScene();
+        await this.loadGames();
+        this.setStatus(`Игра «${name}» удалена`, 'success');
+    }
+
+    async openAssetUpload(presetKind) {
+        if (!this.game || !this.descriptor)
+            return;
+        const values = await this.openFormModal('Загрузить ассет', [
+            {
+                name: 'kind', label: 'Тип', type: 'select', value: presetKind,
+                options: [
+                    { value: 'background', label: 'Фон' },
+                    { value: 'sprite', label: 'Спрайт персонажа' },
+                    { value: 'template', label: 'Шаблон / стили' },
+                    { value: 'misc', label: 'Прочее' },
+                ],
+            },
+            { name: 'person', label: 'Персонаж', placeholder: 'hero', showWhen: { field: 'kind', values: ['sprite'] } },
+            { name: 'name', label: 'Имя / эмоция', placeholder: 'happy', hint: 'Для спрайта — эмоция; для фона — id фона (по умолчанию имя файла)', showWhen: { field: 'kind', values: ['sprite', 'background'] } },
+            {
+                name: 'slot', label: 'Шаблон', type: 'select', value: 'dialog',
+                options: [
+                    { value: 'dialog', label: 'Диалог (dialog)' },
+                    { value: 'choices', label: 'Выборы (choices)' },
+                    { value: 'sceneTitle', label: 'Заголовок сцены (sceneTitle)' },
+                    { value: 'styles', label: 'Стили (styles)' },
+                ],
+                showWhen: { field: 'kind', values: ['template'] },
+            },
+            { name: 'replace', label: 'Заменить существующий', type: 'checkbox', showWhen: { field: 'kind', values: ['background', 'sprite', 'misc'] } },
+            { name: 'file', label: 'Файл', type: 'file', required: true },
+        ], 'Загрузить');
+        if (!values?.file)
+            return;
+
+        const form = new FormData();
+        form.append('kind', values.kind);
+        form.append('file', values.file);
+        if (values.person)
+            form.append('person', values.person);
+        if (values.name)
+            form.append('name', values.name);
+        if (values.slot)
+            form.append('slot', values.slot);
+        if (values.replace)
+            form.append('replace', '1');
+
+        const response = await fetch(`/api/games/${this.currentGameId()}/assets`, {
+            method: 'POST',
+            body: form,
+        });
+        const data = await response.json().catch(() => ({}));
+        if (!response.ok || !data.success)
+            throw new Error(data.error || `Загрузка не удалась (HTTP ${response.status})`);
+
+        // Descriptor may have gained a background/person/sprite/template:
+        // reload it and rebuild the editor context before rerendering.
+        this.descriptor = await Utils.fetchTOML(this.game.descriptor);
+        this.editorContext = null;
+        this._stageRerender();
+        this.setStatus(`Загружено: ${values.file.name}`, 'success');
     }
 
     async loadGame(gameResource) {
@@ -183,6 +476,7 @@ export class ScenesEditor {
         if (!this.game) return;
 
         this.descriptor = await Utils.fetchTOML(this.game.descriptor);
+        this.manageGameButtons();
 
         const sceneKeys = Object.keys(this.descriptor.scenes ?? {}).sort();
         this.$sceneSelect.innerHTML = '';
@@ -216,6 +510,7 @@ export class ScenesEditor {
         this.$sceneSelect.disabled = true;
         this.$exportBtn.disabled = true;
         this.$saveBtn.disabled = true;
+        this.manageGameButtons();
         this.stageView.render();
     }
 

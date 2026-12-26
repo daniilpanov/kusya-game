@@ -28,6 +28,11 @@
             </select>
             <button id="exportBtn" disabled>Скачать .act</button>
             <button id="saveBtn" disabled title="Перезаписать файл сцены на сервере">Сохранить на сервер</button>
+            <button id="createGameBtn" type="button" title="Создать новую игру">+ Игра</button>
+            <button id="editInfoBtn" type="button" disabled title="Название и описание игры">✎ Описание</button>
+            <button id="duplicateGameBtn" type="button" disabled title="Дублировать игру">⧉ Дублировать</button>
+            <button id="archiveGameBtn" type="button" disabled title="Скачать игру архивом (.zip)">⤓ Архив</button>
+            <button id="deleteGameBtn" type="button" disabled title="Удалить игру безвозвратно">🗑 Удалить</button>
         </div>
     </header>
 
@@ -38,10 +43,12 @@
             <div class="stage-toolbar-group">
                 <span class="field-label">Фон:</span>
                 <div id="stageBgPalette" class="stage-palette"></div>
+                <button id="uploadBgBtn" class="stage-upload-btn" type="button" disabled title="Загрузить фон">+</button>
             </div>
             <div class="stage-toolbar-group">
                 <span class="field-label">Персонажи (клик или перетащите на сцену):</span>
                 <div id="stagePersonPalette" class="stage-palette"></div>
+                <button id="uploadSpriteBtn" class="stage-upload-btn" type="button" disabled title="Загрузить спрайт персонажа">+</button>
             </div>
             <div class="stage-toolbar-group stage-action-picker-group">
                 <button id="stageAddActionBtn" type="button" title="Вставить действие в текущую группу">+ Действие</button>
