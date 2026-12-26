@@ -7,5 +7,7 @@ if (preg_match('#^/api/games/?$#', $uri) || preg_match('#^/api/games/[^/]+/?$#',
     require __DIR__ . '/api/games.php';
 elseif (preg_match('#^/api/games/([^/]+)/scenes/([^/]+)/?$#', $uri))
     require __DIR__ . '/api/scene.php';
+elseif (preg_match('#^/api/games/([^/]+)/(info|duplicate|archive|assets)/?$#', $uri))
+    require __DIR__ . '/api/game.php';
 else
     return false; // serve the requested static file as-is
