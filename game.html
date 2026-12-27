@@ -51,6 +51,7 @@
     <div class="modal-content">
         <h2>Меню</h2>
         <button id="resumeBtn" class="btn btn-primary">Продолжить</button>
+        <button id="saveProgressBtn" class="btn btn-secondary">Сохранить игру</button>
         <button id="restartBtn" class="btn btn-secondary">Начать заново</button>
         <button id="quitBtn" class="btn btn-secondary">Выйти в меню</button>
     </div>
@@ -67,8 +68,17 @@
     document.getElementById('quitBtn').onclick = () =>
         window.location.href = 'index.html';
     document.getElementById('restartBtn').onclick = async () => {
-        if (confirm('Начать игру заново?'))
+        if (confirm('Начать игру заново?')) {
+            game.clearProgressSave();
             window.location.reload();
+        }
+    };
+    document.getElementById('saveProgressBtn').onclick = event => {
+        const btn = event.currentTarget;
+        const saved = game.saveProgressNow();
+        const original = 'Сохранить игру';
+        btn.textContent = saved ? 'Игра сохранена' : 'Не удалось сохранить';
+        setTimeout(() => { btn.textContent = original; }, 2000);
     };
 
     const params = Utils.getUrlParams();

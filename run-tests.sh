@@ -81,6 +81,11 @@ echo "Running js/lib/expressions/condition-builder.test.js..."
 node js/lib/expressions/condition-builder.test.js
 echo -e "${GREEN}✓ condition-builder tests passed!${NC}"
 
+echo -e "${YELLOW}Running progress-save tests...${NC}"
+echo "Running js/lib/save/progress-save.test.js..."
+node js/lib/save/progress-save.test.js
+echo -e "${GREEN}✓ Progress-save tests passed!${NC}"
+
 echo -e "${YELLOW}Running integration tests...${NC}"
 echo "Running js/tests/integration.test.js..."
 node js/tests/integration.test.js

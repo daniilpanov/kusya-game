@@ -6,6 +6,7 @@ import { PersonController } from '#/person.js';
 import { SceneController } from '#/scene.js';
 import { createHandlersMap } from '#/actions.js';
 import { TemplaterTyperExtension } from '#/templater_typer_extension.js';
+import { saveProgress, loadProgress, clearProgress } from '#/lib/save/progress-save.js';
 
 export class Game {
     lang = "RU";
@@ -30,6 +31,7 @@ export class Game {
         this.gameResource = gameResource;
         this.descriptorUri = descriptorUri;
         this.variables = {};
+        this._lastCheckpoint = null;
 
         this.handlersMap = Object.fromEntries(
             Object.entries(createHandlersMap()).map(([key, func]) => ([key, func.bind(this)])),
@@ -141,7 +143,30 @@ export class Game {
         this.sceneDescriptors = scenes;
         this.sortedSceneKeys = Object.keys(scenes).sort();
 
-        await this.loadSceneByKeyIndex(0);
+        // Resume from a localStorage checkpoint when one exists: load the
+        // saved scene, reapply its visuals/variables, and park the cursor
+        // just before the saved group so the usual doNextActionsGroup()
+        // re-executes exactly that group.
+        let restored = false;
+        const saved = loadProgress(this.gameResource);
+        if (saved && this.sortedSceneKeys.includes(String(saved.sceneKey))) {
+            await this.loadSceneByKey(String(saved.sceneKey));
+            if (saved.groupIndex < this.sceneController.groups.length) {
+                this.variables = { ...saved.variables };
+                for (const [statsKey, value] of Object.entries(saved.stats))
+                    if (this.stats?.[statsKey])
+                        this.stats[statsKey].value = value;
+                this._applyProgressVisuals(saved);
+                this.sceneController.currentActionsGroupIndex = saved.groupIndex - 1;
+                this._lastCheckpoint = saved;
+                restored = true;
+            } else {
+                clearProgress(this.gameResource);
+            }
+        }
+
+        if (!restored)
+            await this.loadSceneByKeyIndex(0);
 
         return { headInjections, spriteImages };
     }
@@ -168,7 +193,90 @@ export class Game {
             key,
             content,
             this.handleAction.bind(this),
+            undefined,
+            (sceneKey, groupIndex) => this._captureCheckpoint(sceneKey, groupIndex),
         );
+    }
+
+    // Checkpoint at a group boundary: variables/stats plus the visuals
+    // produced by all previous groups. Restoring re-runs this group from
+    // exactly this state, so effects are never applied twice.
+    _captureCheckpoint(sceneKey, groupIndex) {
+        try {
+            const backgroundEntry = Object.entries(this.backgrounds ?? {})
+                .find(([, bg]) => bg.img === this.bgWrapper?.firstElementChild);
+
+            const persons = {};
+            for (const [personId, person] of Object.entries(this.persons ?? {})) {
+                const spriteEl = person.currentSprite !== undefined
+                    ? person.spritesMap?.[person.currentSprite]
+                    : null;
+                persons[personId] = {
+                    spriteId: person.currentSprite ?? null,
+                    x: Number(person.x ?? 0.5),
+                    y: Number(person.y ?? 0.5),
+                    visible: !!spriteEl && !spriteEl.classList?.contains?.('hidden'),
+                };
+            }
+
+            this._lastCheckpoint = {
+                sceneKey: String(sceneKey),
+                groupIndex,
+                variables: JSON.parse(JSON.stringify(this.variables ?? {})),
+                stats: Object.fromEntries(
+                    Object.entries(this.stats ?? {})
+                        .map(([key, stat]) => [key, Number(stat?.value)])
+                        .filter(([, value]) => Number.isFinite(value))),
+                background: backgroundEntry?.[0] ?? null,
+                persons,
+            };
+            saveProgress(this.gameResource, this._lastCheckpoint);
+        } catch {
+            /* progress saving is best-effort and must never break the game */
+        }
+    }
+
+    _applyProgressVisuals(saved) {
+        if (saved.background && this.backgrounds?.[saved.background]) {
+            this.bgWrapper.innerHTML = "";
+            this.bgWrapper.appendChild(this.backgrounds[saved.background].img);
+        }
+
+        this.activePersons = [];
+        for (const [personId, entry] of Object.entries(saved.persons ?? {})) {
+            const person = this.persons?.[personId];
+            if (!person)
+                continue;
+
+            person.setAnchorPosition(entry.x, entry.y);
+            if (entry.spriteId && person.spritesMap?.[entry.spriteId]) {
+                person.show(entry.spriteId);
+                if (entry.visible)
+                    this.activePersons.push(person);
+                else
+                    person.hide();
+            } else {
+                person.hide();
+            }
+        }
+    }
+
+    saveProgressNow() {
+        if (!this._lastCheckpoint) {
+            const groupIndex = this.sceneController?.currentActionsGroupIndex;
+            this._captureCheckpoint(
+                this.sortedSceneKeys?.[this.currentSceneKeyIndex],
+                groupIndex !== undefined && groupIndex >= 0 ? groupIndex : 0,
+            );
+        }
+        return this._lastCheckpoint
+            ? saveProgress(this.gameResource, this._lastCheckpoint)
+            : false;
+    }
+
+    clearProgressSave() {
+        this._lastCheckpoint = null;
+        clearProgress(this.gameResource);
     }
 
     handleAction({ name, args }) {
