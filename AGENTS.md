@@ -17,6 +17,8 @@ js/
 ├── action-specs.js — ACTION_SPECS: реестр экшнов для редактора (категории, типы полей)
 ├── editor.js       — ScenesEditor: UI редактора (палитра → группы → карточки экшнов)
 ├── editor-fields.js — конвертеры formValues ↔ args для типизированных карточек
+├── editor-preview.js — createStagePreview: live-превью сцены 16:9 из настоящих шаблонов игры
+├── editor-context.js — buildEditorContext: ресурсы игры (persons/backgrounds/templates) с URL для превью
 ├── person.js       — PersonController: спрайты персонажей
 ├── templater_typer_extension.js — регистрирует typer-инъекцию в Templater (side-effect при импорте)
 └── lib/
@@ -172,6 +174,8 @@ const result = parser.evaluate(); // число, строка или boolean
 
 - **Палитра карточек** (`ACTION_SPECS`, 5 категорий): перетаскивание в группу (drop на панель = в конец, на карточку = перед ней) или клик; нативный HTML5 DnD без либ.
 - **Типизированные карточки**: поля рендерятся по спеке экшна (`editor-fields.js` конвертирует formValues ↔ args); селекты персонажей/фонов/статов/лейблов групп строятся из descriptor и текущего AST; у `showChoice*` — вариадик список вариантов; тумблер `⌗` переключает карточку в сырой режим.
+- **Превью сцены и контекст ресурсов**: `createStagePreview` (`editor-preview.js`) строит бокс 16:9 из настоящих шаблонов и стилей игры (per-game styles.css инжектится со скоупом под `.stage-preview`); ресурсы берутся из `buildEditorContext` (`editor-context.js`: persons/sprites/backgrounds/scenes/templates с URL). Геометрия спрайтов — `computeAnchorStyles` из `js/lib/layout/anchor.js`, одна математика для игры и превью.
+- **Тестовый прогон в разных разрешениях**: `viewport.html?game=game_1_demo&w=1280&h=720` — iframe ровно w×h c letterbox-масштабом (честные `innerWidth`/media/matchMedia); автотесты геометрии — матрица разрешений в `js/lib/layout/anchor.test.js`.
 - Правка: CRUD и reorder групп/экшнов через чистые хелперы `lib/act/ast-editor.js`.
 - Валидация: имя экшна сверяется со списком `getKnownActionNames()` (экспорт `actions.js`); тест гарантирует равенство множеств `ACTION_SPECS` ↔ хендлеры; ключи групп проверяются на уникальность; ошибки аргументов показываются инлайн в карточке.
 - Сохранение: «Скачать .act» (Blob-download `<имя сцены>.ru.act`) или «Сохранить на сервер» (`POST /api/games/{id}/scenes/{file}`); перед обоими — контрольный round-trip `parse(serialize(ast))` должен дать идентичный AST.
@@ -187,6 +191,8 @@ node js/lib/act/act-parser.test.js          # ActParser
 node js/lib/act/act-serializer.test.js      # ActSerializer + round-trip
 node js/lib/act/ast-editor.test.js          # AST-хелперы редактора
 node js/action-specs.test.js                # реестр экшнов + конвертеры полей
+node js/lib/layout/anchor.test.js           # математика якорей, матрица разрешений
+node js/editor-context.test.js              # контекст ресурсов редактора
 node js/lib/expressions/expressions.test.js # Expressions
 node js/tests/integration.test.js           # интеграционные
 node js/tests/runtime-errors.test.js        # изоляция упавших нод, guards
