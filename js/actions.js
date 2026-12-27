@@ -203,6 +203,7 @@ export const createHandlersMap = () => ({
         return this.loadSceneByKey(sceneKey);
     },
     action_end() {
+        this.clearProgressSave?.();
         window.location.href = `/?finished=${this.gameResource}`;
     },
 });

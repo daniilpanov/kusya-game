@@ -3,10 +3,11 @@ import { ActParser } from '#/lib/act/act-parser.js';
 export class SceneController {
     currentActionsGroupIndex = -1;
 
-    constructor(sceneKey, content, actionsHandler, onActionError = undefined) {
+    constructor(sceneKey, content, actionsHandler, onActionError = undefined, onGroupStart = undefined) {
         this.sceneKey = sceneKey;
         this.actionsHandler = actionsHandler;
         this.onActionError = onActionError || this._defaultActionErrorHandler;
+        this.onGroupStart = onGroupStart;
 
         const parser = new ActParser({ content });
         const parsed = parser.parse();
@@ -21,6 +22,13 @@ export class SceneController {
     doActionsGroup(index) {
         if (index < 0 || index >= this.groups.length) return;
         this.currentActionsGroupIndex = index;
+        // Checkpoint hook (progress save): fires before the group runs,
+        // with the state produced by all previous groups.
+        try {
+            this.onGroupStart?.(this.sceneKey, index);
+        } catch (error) {
+            console.error('onGroupStart failed:', error);
+        }
         return this._doActionsGroup(index);
     }
 

@@ -1,0 +1,107 @@
+import { strict as assert } from 'assert';
+import {
+    saveProgress,
+    loadProgress,
+    clearProgress,
+    hasProgress,
+    validateProgress,
+} from '#/lib/save/progress-save.js';
+
+const makeStorage = () => {
+    const data = new Map();
+    return {
+        getItem: key => (data.has(key) ? data.get(key) : null),
+        setItem: (key, value) => { data.set(key, String(value)); },
+        removeItem: key => { data.delete(key); },
+        data,
+    };
+};
+
+const baseState = () => ({
+    sceneKey: '1',
+    groupIndex: 3,
+    variables: { ans1: '4', score: 7, flag: true, nothing: null },
+    stats: { alive: 2 },
+    background: 'hall',
+    persons: {
+        vi: { spriteId: 'smile', x: 0.2, y: 0.1, visible: true },
+        bob: { spriteId: null, x: 0.8, y: 0.5, visible: false },
+    },
+});
+
+{
+    const storage = makeStorage();
+    assert.equal(hasProgress('game_a', storage), false);
+    assert.equal(saveProgress('game_a', baseState(), storage), true);
+    assert.equal(hasProgress('game_a', storage), true);
+
+    const loaded = loadProgress('game_a', storage);
+    assert.equal(loaded.version, 1);
+    assert.equal(loaded.gameResource, 'game_a');
+    assert.equal(loaded.sceneKey, '1');
+    assert.equal(loaded.groupIndex, 3);
+    assert.deepEqual(loaded.variables, baseState().variables);
+    assert.deepEqual(loaded.stats, { alive: 2 });
+    assert.equal(loaded.background, 'hall');
+    assert.deepEqual(loaded.persons.vi, { spriteId: 'smile', x: 0.2, y: 0.1, visible: true });
+    assert.ok(loaded.savedAt > 0);
+
+    // another game cannot read this checkpoint
+    assert.equal(loadProgress('game_b', storage), null);
+
+    clearProgress('game_a', storage);
+    assert.equal(loadProgress('game_a', storage), null);
+    assert.equal(hasProgress('game_a', storage), false);
+}
+
+{
+    // malformed stored data is rejected wholesale, not crashed on
+    const storage = makeStorage();
+    const key = 'kusya-progress:v1:game_a';
+    for (const raw of ['not json', '[]', '{"version":99}', '{"version":1,"gameResource":"game_a"}']) {
+        storage.data.set(key, raw);
+        assert.equal(loadProgress('game_a', storage), null, `rejects: ${raw}`);
+    }
+    storage.data.set(key, JSON.stringify({ ...baseState(), version: 1, gameResource: 'other' }));
+    assert.equal(loadProgress('game_a', storage), null, 'gameResource mismatch rejected');
+}
+
+{
+    // loose collections are sanitized entry by entry
+    const cleaned = validateProgress({
+        version: 1,
+        gameResource: 'g',
+        sceneKey: '1',
+        groupIndex: 0,
+        variables: { ok: 1, bad: { nested: true }, fn: () => 1 },
+        stats: { alive: 3, broken: 'x' },
+        background: 42,
+        persons: {
+            vi: { spriteId: 'default', x: 2, y: -1, visible: true },
+            bob: { spriteId: 'default', x: 'left', y: 0.5, visible: true },
+        },
+    }, 'g');
+    assert.deepEqual(cleaned.variables, { ok: 1 });
+    assert.deepEqual(cleaned.stats, { alive: 3 });
+    assert.equal(cleaned.background, null);
+    assert.deepEqual(cleaned.persons, { vi: { spriteId: 'default', x: 1, y: 0, visible: true } });
+}
+
+{
+    // throwing/unavailable storage degrades to no-save, never throws
+    const broken = {
+        getItem() { throw new Error('denied'); },
+        setItem() { throw new Error('quota'); },
+        removeItem() { throw new Error('denied'); },
+    };
+    assert.equal(saveProgress('game_a', baseState(), broken), false);
+    assert.equal(loadProgress('game_a', broken), null);
+    assert.equal(hasProgress('game_a', broken), false);
+    clearProgress('game_a', broken);
+
+    // no storage at all (e.g. Node without localStorage) is fine too
+    assert.equal(saveProgress('game_a', baseState(), null), false);
+    assert.equal(loadProgress('game_a', null), null);
+}
+
+console.log('All progress-save tests passed!');

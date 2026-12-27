@@ -1,4 +1,5 @@
 import { Utils } from '#/utils.js';
+import { hasProgress } from '#/lib/save/progress-save.js';
 
 export class NovelPlatformApp {
     lang = "RU";
@@ -72,7 +73,7 @@ export class NovelPlatformApp {
                     </div>
                     <button class="act-start-game btn btn-primary">
                         <span class="btn-icon">🎮</span>
-                        Начать игру
+                        ${hasProgress(game.resource) ? 'Продолжить' : 'Начать игру'}
                     </button>
                 </div>
             `;
