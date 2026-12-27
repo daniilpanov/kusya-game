@@ -122,14 +122,10 @@ export const createHandlersMap = () => ({
 
         const interpolated = interpolateText(text, this.expressionsParser);
 
-        if (this.templates.dialog?.isV2) {
-            const w = this.templateWrappers.dialog;
-            if (w) {
-                w.innerHTML = '';
-                w.appendChild(this.templates.dialog.render({ text: interpolated, author }));
-            }
-        } else {
-            this.templates.dialog?.render({ text: interpolated, author });
+        const w = this.templateWrappers.dialog;
+        if (w) {
+            w.innerHTML = '';
+            w.appendChild(this.templates.dialog.render({ text: interpolated, author }));
         }
     },
     _showChoices({ choiceKey, text, author, choices }) {
@@ -138,22 +134,11 @@ export const createHandlersMap = () => ({
         this.templateWrappers.sceneTitle?.classList.add("inactive");
         this.templateWrappers.dialog?.classList.remove("active");
 
-        if (this.templates.choices?.isV2) {
-            const w = this.templateWrappers.choices;
-            if (w) {
-                w.innerHTML = '';
-                w.appendChild(this.templates.choices.render({ author, text: interpolateText(text, this.expressionsParser), choiceKey, choices }));
-            }
-            return;
+        const w = this.templateWrappers.choices;
+        if (w) {
+            w.innerHTML = '';
+            w.appendChild(this.templates.choices.render({ author, text: interpolateText(text, this.expressionsParser), choiceKey, choices }));
         }
-
-        const choicesList = choices.map(variant => ({
-            "event-choice-id": choiceKey,
-            "event-choice-variant": variant,
-            "content": variant,
-        }));
-
-        this.templates.choices?.render({ author, text: interpolateText(text, this.expressionsParser), choicesList });
     },
     action_showChoice([ choiceKey, text, ...choices ]) {
         this.handlersMap.action_showChoicePerson([ choiceKey, null, text, ...choices ]);
@@ -188,14 +173,10 @@ export const createHandlersMap = () => ({
 
         const interpolated = interpolateText(title, this.expressionsParser);
 
-        if (this.templates.sceneTitle?.isV2) {
-            const w = this.templateWrappers.sceneTitle;
-            if (w) {
-                w.innerHTML = '';
-                w.appendChild(this.templates.sceneTitle.render({ title: interpolated }));
-            }
-        } else {
-            this.templates.sceneTitle?.render({ title: interpolated });
+        const w = this.templateWrappers.sceneTitle;
+        if (w) {
+            w.innerHTML = '';
+            w.appendChild(this.templates.sceneTitle.render({ title: interpolated }));
         }
     },
     action_gotoNextScene() {

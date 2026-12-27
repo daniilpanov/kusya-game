@@ -238,14 +238,14 @@ const makeController = (content, actionsHandler, onActionError = undefined) =>
             getFromContextCallback: varName => variables[varName],
         }),
         templateWrappers: {
-            dialog: { classList: classListStub() },
-            choices: { classList: classListStub() },
-            sceneTitle: { classList: classListStub() },
+            dialog: { classList: classListStub(), appendChild() {} },
+            choices: { classList: classListStub(), appendChild() {} },
+            sceneTitle: { classList: classListStub(), appendChild() {} },
         },
         templates: {
-            dialog: { render: data => rendered.dialog.push(data) },
-            choices: { render: data => rendered.choices.push(data) },
-            sceneTitle: { render: data => rendered.title.push(data) },
+            dialog: { render: data => { rendered.dialog.push(data); return {}; } },
+            choices: { render: data => { rendered.choices.push(data); return {}; } },
+            sceneTitle: { render: data => { rendered.title.push(data); return {}; } },
         },
         bgWrapper: { innerHTML: '', appendChild() {} },
     };
@@ -284,7 +284,7 @@ const makeController = (content, actionsHandler, onActionError = undefined) =>
     handlers.action_showChoicePerson(['k1', 'vi.default', 'Pick {bonus}?', '{bonus} variant', 'plain']);
     const choiceRender = rendered.choices.at(-1);
     assert.equal(choiceRender.text, 'Pick 5?');
-    assert.deepEqual(choiceRender.choicesList.map(v => v.content), ['{bonus} variant', 'plain']);
+    assert.deepEqual(choiceRender.choices, ['{bonus} variant', 'plain']);
     assert.equal(gameStub.persons.bob.visible, true);
 
     // Interpolation in title; showTitle renders and returns undefined (no timer promise).

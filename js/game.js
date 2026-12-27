@@ -1,11 +1,10 @@
 import { ExpressionsParser } from '#/lib/expressions/expressions.js';
 import { TemplateRenderer } from '#/lib/templater/template-renderer.js';
-import { Templater } from '#/lib/templater/templater.js';
 import { Utils } from '#/utils.js';
 import { PersonController } from '#/person.js';
 import { SceneController } from '#/scene.js';
 import { createHandlersMap } from '#/actions.js';
-import { TemplaterTyperExtension } from '#/templater_typer_extension.js';
+import { TyperExtension } from '#/typer-extension.js';
 import { saveProgress, loadProgress, clearProgress } from '#/lib/save/progress-save.js';
 
 export class Game {
@@ -71,23 +70,15 @@ export class Game {
                 headInjections.push(styleEl);
             } else {
                 // NOTE: pass the whole Document, not res.body — DOMParser puts
-                // <template> elements into <head>, so body-only search misses v2 templates.
-                const kind = TemplateRenderer.detect(res);
+                // <template> elements into <head>, so body-only search misses templates.
+                if (!TemplateRenderer.isV2(res))
+                    throw new Error(`Template "${templateName}" must be a <template data-template> with data-slot slots`);
 
-                if (kind === 'v2') {
-                    const requiredSlots = { dialog: ['text'], choices: ['items'], sceneTitle: ['title'] }[templateName] ?? [];
-                    const renderer = new TemplateRenderer(res, {
-                        requiredSlots,
-                        typeText: (t, el) => TemplaterTyperExtension.type(t, el),
-                    });
-                    renderer.isV2 = true;
-                    templates[templateName] = renderer;
-                } else if (kind === 'legacy') {
-                    templates[templateName] = new Templater(res.body);
-                    this.templateWrappers[templateName]?.appendChild(res.body.children[0]);
-                } else {
-                    throw new Error(`Template "${templateName}" has no <template data-template> or legacy injection keys`);
-                }
+                const requiredSlots = { dialog: ['text'], choices: ['items'], sceneTitle: ['title'] }[templateName] ?? [];
+                templates[templateName] = new TemplateRenderer(res, {
+                    requiredSlots,
+                    typeText: (t, el) => TyperExtension.type(t, el),
+                });
             }
         }
 
@@ -312,11 +303,11 @@ export class Game {
     }
 
     _isActiveBackgroundProcesses() {
-        return TemplaterTyperExtension.isActiveTypers();
+        return TyperExtension.isActiveTypers();
     }
 
     _interruptActiveBackgroundProcesses() {
-        TemplaterTyperExtension.endTyping();
+        TyperExtension.endTyping();
     }
 
     _interruptBackgroundProcesses() {

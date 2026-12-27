@@ -490,11 +490,11 @@ function validateImportedGame(string $dir, array &$errors): array
 
     // templates + required slots
     $slotChecks = [
-        'dialog' => ['data-slot="text"', 'data-bs-injection-key="text"'],
-        'choices' => ['data-slot="items"', 'data-bs-injection-key="choicesList"'],
-        'sceneTitle' => ['data-slot="title"', 'data-bs-injection-key="title"'],
+        'dialog' => 'data-slot="text"',
+        'choices' => 'data-slot="items"',
+        'sceneTitle' => 'data-slot="title"',
     ];
-    foreach ($slotChecks as $slot => $needles) {
+    foreach ($slotChecks as $slot => $needle) {
         $file = $byPath['templates'][$slot] ?? null;
         if (!$file) {
             $errors[] = "В дескрипторе нет шаблона $slot";
@@ -504,16 +504,8 @@ function validateImportedGame(string $dir, array &$errors): array
             $errors[] = "Нет файла шаблона $slot: $file";
             continue;
         }
-        $content = file_get_contents($gameFile($file));
-        $hasSlot = false;
-        foreach ($needles as $needle) {
-            if (str_contains($content, $needle)) {
-                $hasSlot = true;
-                break;
-            }
-        }
-        if (!$hasSlot)
-            $errors[] = "Шаблон $slot не содержит обязательного слота: " . $needles[0];
+        if (!str_contains(file_get_contents($gameFile($file)), $needle))
+            $errors[] = "Шаблон $slot не содержит обязательного слота: $needle";
     }
     if (isset($byPath['templates']['styles']) && !is_file($gameFile($byPath['templates']['styles'])))
         $errors[] = 'Нет файла стилей: ' . $byPath['templates']['styles'];

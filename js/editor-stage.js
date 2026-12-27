@@ -338,36 +338,21 @@ export class LiveStageView {
             el.dataset.liveEdit = kind;
             el.title = EDIT_HINT;
         };
-        const findText = container =>
-            container.querySelector('[data-slot="text"]')
-            ?? container.querySelector('[data-bs-injection-key="text"]');
-
         if (overlay.kind === 'dialog') {
             const container = root.querySelector('.dialogue-container') ?? root;
-            tag(findText(container), 'text');
-            if (overlay.personSprite) {
-                tag(container.querySelector('[data-slot="author"]')
-                    ?? container.querySelector('[data-bs-injection-key="author"]'), 'author');
-            }
+            tag(container.querySelector('[data-slot="text"]'), 'text');
+            if (overlay.personSprite)
+                tag(container.querySelector('[data-slot="author"]'), 'author');
         } else if (overlay.kind === 'choice') {
             const container = root.querySelector('.choices-container') ?? root;
             tag(container.querySelector('[data-slot="text"]')
-                ?? container.querySelector('[data-slot="question"]')
-                ?? container.querySelector('[data-bs-injection-key="text"]'), 'question');
+                ?? container.querySelector('[data-slot="question"]'), 'question');
 
-            let variants = [];
             const items = container.querySelector('[data-slot="items"]');
-            if (items)
-                variants = [...items.children];
-            else {
-                const box = container.querySelector('[data-bs-injection-key="choicesList"]');
-                if (box)
-                    variants = [...box.children];
-            }
+            const variants = items ? [...items.children] : [];
             variants.forEach((el, index) => tag(el, `variant:${index}`));
         } else if (overlay.kind === 'title') {
-            tag(root.querySelector('[data-slot="title"]')
-                ?? root.querySelector('[data-bs-injection-key="title"]'), 'title');
+            tag(root.querySelector('[data-slot="title"]'), 'title');
         }
     }
 
