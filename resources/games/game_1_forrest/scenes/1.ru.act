@@ -1,12 +1,16 @@
 [0]
-setBackground = 1
-showTitle = "Ночная неожиданность"
+setBackground(1)
+showTitle("Ночная неожиданность")
+
 [1]
-movePersonSprite(0, 0) = "stranger"
-showPhrase(stranger.default) = "Где я???"
+movePersonSprite(stranger.default, 0, 0)
+showPhrasePerson(stranger.default, null, "Где я???")
+
 [2]
-showPhrase = "Ви огляделся"
+showPhrase("Ви огляделся")
+
 [3]
-showPhrase = "До свидания!"
+showPhrase("До свидания!")
+
 [4]
-end =
+end()
