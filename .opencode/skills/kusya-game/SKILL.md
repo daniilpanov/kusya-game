@@ -161,7 +161,7 @@ Actions (args positional):
 - `showPhrasePerson(person.sprite, pseudoName|null, text, hideAllOther?)` — pseudo overrides the shown author name; default `hideAllOther=false`; the speaker becomes visible at their current position
 - `showChoice(key, text, ...variants)` / `showChoicePerson(key, person.sprite, text, ...variants, hideAllOther?)` — the chosen variant is stored into variable `key`
 - `showPersonSprite(person.sprite, hideAllOther?, x?, y?)` — coordinates are anchors 0..1 (x: 0 left–1 right, y: 0 bottom–1 top); a pair or neither
-- `movePersonSprite(person.sprite, x, y)` — position only, sprite/emotion unchanged
+- `movePersonSprite(person.sprite, x, y)` — position only, sprite/emotion unchanged; a person who was never shown appears on stage, an explicitly hidden person stays hidden
 - `hidePerson(person)` — explicit hide; there is no implicit hiding anywhere
 - `goto(group)` / `gotoNext()` / `gotoScene(sceneKey)` / `gotoNextScene()`
 - `if(expression): group` — conditional jump (colon form, target is the last argument)

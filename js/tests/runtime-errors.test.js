@@ -293,4 +293,46 @@ const makeController = (content, actionsHandler, onActionError = undefined) =>
     assert.deepEqual(rendered.title.at(-1), { title: 'Chapter 5' });
 }
 
+// --- movePersonSprite: never-shown person appears, hidden stays hidden ---
+
+{
+    const mover = {
+        name: 'Mover',
+        currentSprite: undefined,
+        visible: false,
+        pos: null,
+        setAnchorPosition(x, y) { this.pos = [x, y]; },
+        show(spriteId) { this.currentSprite = spriteId ?? 'default'; this.visible = true; },
+        hide() { this.visible = false; },
+    };
+    const stub = {
+        backgrounds: {},
+        persons: { mover },
+        stats: {},
+        variables: {},
+        activePersons: [],
+        expressionsParser: { evaluate: value => value },
+        templateWrappers: {},
+        templates: {},
+        bgWrapper: { innerHTML: '', appendChild() {} },
+    };
+    stub.handlersMap = Object.fromEntries(
+        Object.entries(createHandlersMap()).map(([key, func]) => [key, func.bind(stub)]),
+    );
+
+    stub.handlersMap.action_movePersonSprite(['mover.smile', 0.3, 0.4]);
+    assert.deepEqual(mover.pos, [0.3, 0.4]);
+    assert.equal(mover.visible, true);
+    assert.equal(mover.currentSprite, 'smile');
+
+    stub.handlersMap.action_hidePerson(['mover.smile']);
+    assert.equal(mover.visible, false);
+
+    // moving a hidden person updates only the position
+    stub.handlersMap.action_movePersonSprite(['mover.default', 0.1, 0.2]);
+    assert.deepEqual(mover.pos, [0.1, 0.2]);
+    assert.equal(mover.visible, false);
+    assert.equal(mover.currentSprite, 'smile');
+}
+
 console.log('All runtime error tests passed!');

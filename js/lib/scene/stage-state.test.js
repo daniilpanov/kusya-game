@@ -79,16 +79,22 @@ const ctx = { personNames: { vi: 'Vi', bob: 'Bob' } };
     assert.deepEqual(state.persons.bob, { spriteId: 'sad', x: 0.25, y: 0.75, visible: true });
 }
 
-// --- movePersonSprite: creates invisible entry, keeps visibility/sprite ---
+// --- movePersonSprite: never-shown appears, hidden stays hidden ---
 
 {
     const state = createStageState();
+    // moving a never-shown person places them on stage with that sprite
     applyActionToStage(state, act('movePersonSprite', 'vi.smile', '0.3', '0.4'));
-    assert.deepEqual(state.persons.vi, { spriteId: 'smile', x: 0.3, y: 0.4, visible: false });
+    assert.deepEqual(state.persons.vi, { spriteId: 'smile', x: 0.3, y: 0.4, visible: true });
 
-    // moving a hidden person keeps it hidden
+    // moving again keeps sprite/visibility, updates only position
     applyActionToStage(state, act('movePersonSprite', 'vi.default', 0.1, 0.1));
-    assert.deepEqual(state.persons.vi, { spriteId: 'smile', x: 0.1, y: 0.1, visible: false });
+    assert.deepEqual(state.persons.vi, { spriteId: 'smile', x: 0.1, y: 0.1, visible: true });
+
+    // moving a person hidden earlier keeps it hidden
+    applyActionToStage(state, act('hidePerson', 'vi'));
+    applyActionToStage(state, act('movePersonSprite', 'vi.default', 0.2, 0.2));
+    assert.deepEqual(state.persons.vi, { spriteId: 'smile', x: 0.2, y: 0.2, visible: false });
 }
 
 // --- showPersonSprite hideAllOther (explicit) ---

@@ -110,11 +110,14 @@ export function applyActionToStage(state, action, context = {}) {
             const persons = ensurePersons(state);
             const existing = persons[parsed.personId];
             if (!existing) {
+                // A move of a never-shown person places them on stage
+                // (mirrors the runtime handler); moving a known hidden
+                // person below keeps them hidden.
                 persons[parsed.personId] = {
                     spriteId: parsed.spriteId,
                     x: Number(x),
                     y: Number(y),
-                    visible: false,
+                    visible: true,
                 };
             } else {
                 existing.x = Number(x);
