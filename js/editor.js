@@ -39,6 +39,7 @@ export class ScenesEditor {
         this.$downloadMenu = document.getElementById('downloadMenu');
         this.$saveBtn = document.getElementById('saveBtn');
         this.$createGameBtn = document.getElementById('createGameBtn');
+        this.$importGameBtn = document.getElementById('importGameBtn');
         this.$editInfoBtn = document.getElementById('editInfoBtn');
         this.$duplicateGameBtn = document.getElementById('duplicateGameBtn');
         this.$archiveGameBtn = document.getElementById('archiveGameBtn');
@@ -148,6 +149,7 @@ export class ScenesEditor {
             btn.addEventListener('click', () => this.downloadSource(btn.dataset.download)));
         this.$saveBtn.addEventListener('click', () => this.saveScene().catch(e => this.setStatus(e.message, 'error')));
         this.$createGameBtn.addEventListener('click', () => this.createGameFlow().catch(e => this.setStatus(e.message, 'error')));
+        this.$importGameBtn.addEventListener('click', () => this.importGameFlow().catch(e => this.setStatus(e.message, 'error')));
         this.$editInfoBtn.addEventListener('click', () => this.editInfoFlow().catch(e => this.setStatus(e.message, 'error')));
         this.$duplicateGameBtn.addEventListener('click', () => this.duplicateGameFlow().catch(e => this.setStatus(e.message, 'error')));
         this.$archiveGameBtn.addEventListener('click', () => this.archiveGameFlow());
@@ -260,8 +262,10 @@ export class ScenesEditor {
                     input.value = field.value ?? '';
                 } else if (field.type === 'textarea') {
                     input = document.createElement('textarea');
-                    input.rows = 3;
+                    input.rows = field.rows ?? 3;
                     input.value = field.value ?? '';
+                    if (field.readonly)
+                        input.readOnly = true;
                 } else if (field.type === 'file') {
                     input = document.createElement('input');
                     input.type = 'file';
@@ -342,6 +346,37 @@ export class ScenesEditor {
             dlg.showModal();
             body.querySelector('input,textarea,select')?.focus();
         });
+    }
+
+    async importGameFlow() {
+        const values = await this.openFormModal('Импорт игры из архива', [
+            { name: 'id', label: 'ID игры', placeholder: 'необязательно — по имени папки или игры', hint: 'Латиница, цифры, - и _' },
+            { name: 'file', label: 'Архив (.zip или .tar.gz)', type: 'file', accept: '.zip,.tar.gz,.tgz', required: true },
+        ], 'Импортировать');
+        if (!values?.file)
+            return;
+
+        const form = new FormData();
+        form.append('file', values.file);
+        if (values.id)
+            form.append('id', values.id);
+
+        const response = await fetch('/api/games/import', { method: 'POST', body: form });
+        const data = await response.json().catch(() => ({}));
+        if (!response.ok || !data.success) {
+            const errors = Array.isArray(data.errors) && data.errors.length
+                ? data.errors
+                : [data.error || `Импорт не удался (HTTP ${response.status})`];
+            await this.openFormModal('Не удалось импортировать игру', [
+                { name: 'errors', label: 'Ошибки проверки', type: 'textarea', value: errors.join('\n'), readonly: true, rows: 8 },
+            ], 'Закрыть');
+            return;
+        }
+
+        await this.loadGames(data.game.resource);
+        await this.loadGame(data.game.resource);
+        const lang = data.game.langs?.[0];
+        this.setStatus(`Игра «${data.game[lang]?.name || data.game.resource}» импортирована`, 'success');
     }
 
     async createGameFlow() {
