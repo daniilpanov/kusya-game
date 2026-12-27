@@ -335,4 +335,89 @@ const makeController = (content, actionsHandler, onActionError = undefined) =>
     assert.equal(mover.currentSprite, 'smile');
 }
 
+// --- Progress checkpoint: snapshot at group start + deferred visuals ---
+
+{
+    const makeSpriteEl = hidden => {
+        const classes = new Set(hidden ? ['hidden'] : []);
+        return {
+            classList: {
+                contains: name => classes.has(name),
+                add: name => classes.add(name),
+                remove: name => classes.delete(name),
+            },
+        };
+    };
+    const makePersonStub = spriteIds => {
+        const spritesMap = {};
+        for (const id of spriteIds)
+            spritesMap[id] = makeSpriteEl(true);
+        return {
+            currentSprite: undefined,
+            x: 0.5,
+            y: 0.5,
+            spritesMap,
+            setAnchorPosition(x, y) { this.x = x; this.y = y; },
+            show(spriteId) {
+                if (this.currentSprite)
+                    this.hide();
+                this.currentSprite = spriteId;
+                this.spritesMap[spriteId].classList.remove('hidden');
+            },
+            hide() {
+                if (this.currentSprite)
+                    this.spritesMap[this.currentSprite].classList.add('hidden');
+            },
+        };
+    };
+
+    const vi = makePersonStub(['default', 'smile']);
+    const bob = makePersonStub(['default']);
+    const bgImg = {};
+    const stub = {
+        gameResource: 'test-game',
+        backgrounds: { hall: { img: bgImg } },
+        bgWrapper: { firstElementChild: bgImg, appendChild() {} },
+        persons: { vi, bob },
+        variables: { score: 3 },
+        stats: { alive: { value: 2 } },
+        activePersons: [],
+        _pendingProgressVisuals: null,
+        _lastCheckpoint: null,
+    };
+
+    // Snapshot taken at the start of the choice group: result of the
+    // previous groups (vi already showing smile), plus the group itself.
+    vi.show('smile');
+    vi.setAnchorPosition(0.2, 0.1);
+    Game.prototype._captureCheckpoint.call(stub, '1', 14);
+    assert.equal(stub._lastCheckpoint.sceneKey, '1');
+    assert.equal(stub._lastCheckpoint.groupIndex, 14);
+    assert.deepEqual(stub._lastCheckpoint.persons.vi,
+        { spriteId: 'smile', x: 0.2, y: 0.1, visible: true });
+    assert.equal(stub._lastCheckpoint.background, 'hall');
+
+    // Fresh page state: every sprite starts hidden in the DOM, then the
+    // deferred visuals are applied before the saved group re-executes.
+    const saved = JSON.parse(JSON.stringify(stub._lastCheckpoint));
+    const restored = {
+        backgrounds: stub.backgrounds,
+        bgWrapper: { firstElementChild: null, appendChild() {} },
+        persons: { vi: makePersonStub(['default', 'smile']), bob: makePersonStub(['default']) },
+        activePersons: [{}],
+        _pendingProgressVisuals: saved,
+    };
+    Game.prototype.applyRestoredVisuals.call(restored);
+    assert.equal(restored._pendingProgressVisuals, null);
+    assert.equal(restored.persons.vi.spritesMap.smile.classList.contains('hidden'), false);
+    assert.equal(restored.persons.vi.spritesMap.default.classList.contains('hidden'), true);
+    assert.equal(restored.persons.vi.x, 0.2);
+    assert.equal(restored.persons.bob.spritesMap.default.classList.contains('hidden'), true);
+    assert.deepEqual(restored.activePersons, [restored.persons.vi]);
+
+    // Second application is a no-op.
+    Game.prototype.applyRestoredVisuals.call(restored);
+    assert.equal(restored.persons.vi.spritesMap.smile.classList.contains('hidden'), false);
+}
+
 console.log('All runtime error tests passed!');
