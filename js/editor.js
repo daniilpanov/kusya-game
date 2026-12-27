@@ -56,7 +56,6 @@ export class ScenesEditor {
         this.$stageGraphToggleBtn = document.getElementById('stageGraphToggleBtn');
         this.$stageGraphPanel = document.getElementById('stageGraphPanel');
         this.$stageGraphCloseBtn = document.getElementById('stageGraphCloseBtn');
-        this.$stageGraphFitBtn = document.getElementById('stageGraphFitBtn');
         this.$panelFlowCanvas = document.getElementById('panelFlowCanvas');
         this.$panelFlowInfo = document.getElementById('panelFlowInfo');
         this.stageCursor = { groupIndex: 0, actionIndex: -1 };
@@ -170,8 +169,6 @@ export class ScenesEditor {
 
         this.$stageGraphToggleBtn.addEventListener('click', () => this.toggleStageGraph());
         this.$stageGraphCloseBtn.addEventListener('click', () => this.toggleStageGraph(false));
-        this.$stageGraphFitBtn.addEventListener('click', () =>
-            this.panelFlowView.fitToKey(this.currentFlowData()?.selectedGroupKey));
         this.$stageGraphBackdrop.addEventListener('click', () => this.toggleStageGraph(false));
 
         document.addEventListener('keydown', event => {
