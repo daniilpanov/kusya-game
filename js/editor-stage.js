@@ -8,7 +8,8 @@ import { createStagePreview } from '#/editor-preview.js';
 import { buildStageSnapshot } from '#/lib/scene/stage-state.js';
 import { pointerToAnchor, snapAnchor } from '#/lib/scene/drag-binding.js';
 import { computeAnchorStyles } from '#/lib/layout/anchor.js';
-import { describeAction } from '#/action-specs.js';
+import { describeAction, paletteByCategory, ACTION_CATEGORIES } from '#/action-specs.js';
+import { renderActionForm } from '#/editor-action-form.js';
 
 const STAGE_WIDTH = 1280;
 const STAGE_HEIGHT = 720;
@@ -25,6 +26,12 @@ export class LiveStageView {
         onHidePerson = () => {},
         onApplyOverlayEdit = () => {},
         onChangePersonSprite = () => {},
+        onOpenGraphEdge = () => {},
+        onApplyActionArgs = () => {},
+        onInsertAction = () => {},
+        onAddGroup = () => {},
+        onRenameGroup = () => {},
+        onDeleteGroup = () => {},
         onStatus = () => {},
     }) {
         this.els = els;
@@ -36,6 +43,12 @@ export class LiveStageView {
         this.onHidePerson = onHidePerson;
         this.onApplyOverlayEdit = onApplyOverlayEdit;
         this.onChangePersonSprite = onChangePersonSprite;
+        this.onOpenGraphEdge = onOpenGraphEdge;
+        this.onApplyActionArgs = onApplyActionArgs;
+        this.onInsertAction = onInsertAction;
+        this.onAddGroup = onAddGroup;
+        this.onRenameGroup = onRenameGroup;
+        this.onDeleteGroup = onDeleteGroup;
         this.onStatus = onStatus;
 
         this.visible = false;
@@ -79,6 +92,53 @@ export class LiveStageView {
             const snapped = snapAnchor(anchor.x, anchor.y);
             this.onInsertPerson(data.personSprite, snapped.x, snapped.y);
         });
+
+        // "+ Действие" picker (replaces the cards palette): pick an action
+        // by category, it gets inserted at the cursor by the editor.
+        if (els.actionAddBtn && els.actionPicker) {
+            els.actionAddBtn.addEventListener('click', event => {
+                event.stopPropagation();
+                els.actionPicker.classList.toggle('hidden');
+            });
+            document.addEventListener('click', event => {
+                if (!els.actionPicker.contains(event.target)
+                    && event.target !== els.actionAddBtn)
+                    els.actionPicker.classList.add('hidden');
+            });
+            this._renderActionPicker();
+        }
+    }
+
+    _renderActionPicker() {
+        const picker = this.els.actionPicker;
+        if (!picker)
+            return;
+        picker.innerHTML = '';
+
+        const byCategory = paletteByCategory();
+        for (const category of ACTION_CATEGORIES) {
+            const names = byCategory[category] ?? [];
+            if (!names.length)
+                continue;
+
+            const title = document.createElement('div');
+            title.className = 'stage-picker-category';
+            title.textContent = category;
+            picker.appendChild(title);
+
+            for (const name of names) {
+                const item = document.createElement('button');
+                item.type = 'button';
+                item.className = 'stage-picker-item';
+                item.textContent = describeAction(name)?.title ?? name;
+                item.title = name;
+                item.addEventListener('click', () => {
+                    picker.classList.add('hidden');
+                    this.onInsertAction(name);
+                });
+                picker.appendChild(item);
+            }
+        }
     }
 
     show() {
@@ -603,6 +663,26 @@ export class LiveStageView {
                 this.onCursorChange(groupIndex, group.actions.length ? 0 : -1));
             wrap.appendChild(groupBtn);
 
+            const renameBtn = document.createElement('button');
+            renameBtn.type = 'button';
+            renameBtn.className = 'stage-chip stage-group-mini';
+            renameBtn.textContent = '✎';
+            renameBtn.title = 'Переименовать группу';
+            renameBtn.addEventListener('click', event => {
+                event.stopPropagation();
+                this.onRenameGroup(groupIndex);
+            });
+            const deleteBtn = document.createElement('button');
+            deleteBtn.type = 'button';
+            deleteBtn.className = 'stage-chip stage-group-mini';
+            deleteBtn.textContent = '✕';
+            deleteBtn.title = 'Удалить группу';
+            deleteBtn.addEventListener('click', event => {
+                event.stopPropagation();
+                this.onDeleteGroup(groupIndex);
+            });
+            wrap.append(renameBtn, deleteBtn);
+
             group.actions.forEach((action, actionIndex) => {
                 const chip = document.createElement('button');
                 chip.type = 'button';
@@ -611,7 +691,32 @@ export class LiveStageView {
                         ? ' active' : '');
                 const title = describeAction(action.name)?.title ?? action.name;
                 chip.textContent = `${actionIndex + 1}. ${title}`;
-                chip.title = action.name;
+
+                let badgeText = null;
+                if (action.name === 'goto')
+                    badgeText = `→[${action.args?.[0]}]`;
+                else if (action.name === 'if')
+                    badgeText = `if→[${action.args?.[1]}]`;
+                else if (action.name === 'gotoScene')
+                    badgeText = `→"${action.args?.[0]}"`;
+                else if (action.name === 'gotoNextScene')
+                    badgeText = '→след. сцена';
+
+                chip.title = badgeText
+                    ? `${action.name} ${badgeText} — кликните бейдж, чтобы открыть граф`
+                    : action.name;
+                if (badgeText) {
+                    chip.classList.add('has-edge');
+                    const badge = document.createElement('span');
+                    badge.className = 'edge-badge';
+                    badge.textContent = badgeText;
+                    badge.title = 'Открыть граф перехода';
+                    badge.addEventListener('click', event => {
+                        event.stopPropagation();
+                        this.onOpenGraphEdge(groupIndex, actionIndex);
+                    });
+                    chip.appendChild(badge);
+                }
                 chip.addEventListener('click', () =>
                     this.onCursorChange(groupIndex, actionIndex));
                 wrap.appendChild(chip);
@@ -619,6 +724,14 @@ export class LiveStageView {
 
             timeline.appendChild(wrap);
         });
+
+        const addBtn = document.createElement('button');
+        addBtn.type = 'button';
+        addBtn.className = 'stage-chip stage-add-group';
+        addBtn.textContent = '+ Группа';
+        addBtn.title = 'Добавить группу в конец сцены';
+        addBtn.addEventListener('click', () => this.onAddGroup());
+        timeline.appendChild(addBtn);
     }
 
 
@@ -710,47 +823,46 @@ export class LiveStageView {
             box.appendChild(hideBtn);
         }
 
-        // Overlay text fields: fallback for narrow screens where the
-        // inline-on-stage targets are tiny (and a plain way to edit text).
-        const overlay = snapshot?.overlay;
-        if (snapshot?.overlaySource && overlay) {
-            const source = snapshot.overlaySource;
-            const actionName = ast?.groups?.[source.groupIndex]?.actions?.[source.actionIndex]?.name ?? '';
-            const heading = document.createElement('div');
-            heading.className = 'field-label';
-            heading.textContent = `Текст (${actionName}):`;
-            box.appendChild(heading);
+        // Cursor action: ONE edit path per action kind.
+        // - state actions (setVar & co): spec form here in the inspector;
+        // - transitions (goto/if/...): only in the graph edge inspector;
+        // - visual actions: only on the stage (drag / inline / palettes).
+        const dataNow = this.getData?.() ?? {};
+        const cursorAction = dataNow.cursor && dataNow.cursor.actionIndex >= 0
+            ? dataNow.ast?.groups?.[dataNow.cursor.groupIndex]?.actions?.[dataNow.cursor.actionIndex]
+            : null;
+        if (cursorAction) {
+            const spec = describeAction(cursorAction.name);
+            const formHeading = document.createElement('div');
+            formHeading.className = 'field-label';
+            formHeading.textContent = `Действие: ${spec?.title ?? cursorAction.name}`;
+            box.appendChild(formHeading);
 
-            const addField = (label, value, commit, textarea = false) => {
-                const row = document.createElement('div');
-                row.className = 'field-row';
-                const nameEl = document.createElement('label');
-                nameEl.className = 'field-label';
-                nameEl.textContent = label;
-                const input = document.createElement(textarea ? 'textarea' : 'input');
-                if (!textarea)
-                    input.type = 'text';
-                else
-                    input.rows = 3;
-                input.value = value ?? '';
-                input.addEventListener('change', () => commit(input.value));
-                row.append(nameEl, input);
-                box.appendChild(row);
-            };
+            const STATE_ACTIONS = new Set(['setVar', 'addVar', 'cloneVar', 'addStats']);
+            const TRANSITION_ACTIONS = new Set(['goto', 'if', 'gotoScene', 'gotoNextScene']);
 
-            if (overlay.kind === 'dialog') {
-                if (overlay.personSprite)
-                    addField('Автор', overlay.author, value => this.onApplyOverlayEdit(source, { pseudo: value }));
-                addField('Реплика', overlay.text, value => this.onApplyOverlayEdit(source, { text: value }), true);
-            } else if (overlay.kind === 'choice') {
-                addField('Вопрос', overlay.text, value => this.onApplyOverlayEdit(source, { text: value }), true);
-                (overlay.choices ?? []).forEach((choice, index) => {
-                    addField(`Вариант ${index + 1}`, choice, value => this.onApplyOverlayEdit(source, {
-                        choices: (overlay.choices ?? []).map((c, j) => j === index ? value : c),
-                    }));
+            if (STATE_ACTIONS.has(cursorAction.name)) {
+                const formBox = document.createElement('div');
+                formBox.className = 'stage-action-form';
+                box.appendChild(formBox);
+                renderActionForm(formBox, {
+                    action: cursorAction,
+                    descriptor: dataNow.descriptor,
+                    ast: dataNow.ast,
+                    onChange: args => this.onApplyActionArgs(
+                        dataNow.cursor.groupIndex, dataNow.cursor.actionIndex, args),
                 });
-            } else if (overlay.kind === 'title') {
-                addField('Заголовок', overlay.title, value => this.onApplyOverlayEdit(source, { title: value }));
+            } else if (TRANSITION_ACTIONS.has(cursorAction.name)) {
+                hint('Переход редактируется в графе переходов.');
+                const openBtn = document.createElement('button');
+                openBtn.type = 'button';
+                openBtn.className = 'mini-btn';
+                openBtn.textContent = 'Открыть в графе';
+                openBtn.addEventListener('click', () =>
+                    this.onOpenGraphEdge(dataNow.cursor.groupIndex, dataNow.cursor.actionIndex));
+                box.appendChild(openBtn);
+            } else {
+                hint('Редактируется прямо на сцене: текст — кликом по оверлею, персонаж — перетаскиванием.');
             }
         } else if (!entry) {
             hint('Кликните персонажа на сцене или выберите действие на таймлайне');
