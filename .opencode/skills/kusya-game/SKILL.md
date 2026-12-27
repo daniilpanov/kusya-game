@@ -122,7 +122,7 @@ dialog needs `data-slot="text"` (author optional); choices needs
 title needs `data-slot="title"`. Text is inserted as text, not HTML
 (`data-html` attribute opts into raw HTML). Size things relative to the
 container (`%`, `cqh`), never `100dvw`/`100dvh` — the editor scales the
-stage. Legacy `data-bs-injection-key="..."` templates still work.
+stage.
 
 Copy the demo game's templates (`resources/games/game_1_demo/`) as the
 starting point for a new game's look.

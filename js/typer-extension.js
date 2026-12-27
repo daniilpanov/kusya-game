@@ -1,9 +1,8 @@
-// Extend templater with typer
+// Typed text rendering for template slots.
 
-import { Templater } from '#/lib/templater/templater.js';
 import { TextTyper } from '#/lib/typer/typer.js';
 
-export class TemplaterTyperExtension {
+export class TyperExtension {
     static delay = 100;
     static currentTypers = [];
 
@@ -25,8 +24,4 @@ export class TemplaterTyperExtension {
     static endTyping() {
         this.currentTypers.forEach(typer => typer.endTyping());
     }
-}
-
-Templater.injectionHandlers.typer = (text, element) => {
-    TemplaterTyperExtension.type(text, element);
 }

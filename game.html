@@ -130,8 +130,8 @@
             return;
 
         if (isButtonClicked) {
-            const choiceId = ev.target.closest?.('[data-choice-variant]')?.dataset.choiceId ?? ev.target.closest?.('[data-bs-event-choice-id]')?.getAttribute("data-bs-event-choice-id");
-            const choiceVariant = ev.target.closest?.('[data-choice-variant]')?.dataset.choiceVariant ?? ev.target.closest?.('[data-bs-event-choice-variant]')?.getAttribute("data-bs-event-choice-variant");
+            const choiceId = ev.target.closest?.('[data-choice-variant]')?.dataset.choiceId;
+            const choiceVariant = ev.target.closest?.('[data-choice-variant]')?.dataset.choiceVariant;
 
             game.tryDoNextActionsGroup(true, {
                 eventChoiceId: choiceId,

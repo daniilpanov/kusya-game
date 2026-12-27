@@ -1,58 +1,26 @@
-import { Templater } from './templater.js';
-
 export class TemplateRenderer {
-    static detect(root) {
-        if (!root || typeof root.querySelector !== 'function')
-            return null;
-
-        if (root.querySelector('template[data-template]'))
-            return 'v2';
-
-        if (root.querySelector('[data-bs-injection-key]'))
-            return 'legacy';
-
-        return null;
+    static isV2(root) {
+        return !!root?.querySelector?.('template[data-template]');
     }
 
     constructor(root, { requiredSlots = [], typeText = null } = {}) {
+        if (!TemplateRenderer.isV2(root))
+            throw new Error('Template must be a <template data-template> with data-slot slots');
+
         this.typeText = typeText;
-        this.kind = TemplateRenderer.detect(root);
-        this.isV2 = this.kind === 'v2';
+        this.isV2 = true;
 
-        const templateElement = root?.querySelector?.('template[data-template]') ?? null;
+        const templateElement = root.querySelector('template[data-template]');
+        this.templateElement = templateElement;
+        this.templateContent = templateElement.content;
 
-        if (templateElement) {
-            this.kind = 'v2';
-            this.isV2 = true;
-            this.templateElement = templateElement;
-            this.templateContent = templateElement.content;
-
-            for (const name of requiredSlots) {
-                if (!this.templateContent?.querySelector(`[data-slot="${name}"]`))
-                    throw new Error(`Template is missing required data-slot "${name}"`);
-            }
-
-            return;
+        for (const name of requiredSlots) {
+            if (!this.templateContent?.querySelector(`[data-slot="${name}"]`))
+                throw new Error(`Template is missing required data-slot "${name}"`);
         }
-
-        this.templateElement = null;
-        this.templateContent = null;
-        // root may be a Document (legacy root lives under <body>) or an Element
-        const legacyBase = root?.querySelector?.('body') ?? root;
-        this.legacyRoot = legacyBase?.firstElementChild?.cloneNode(true) ?? null;
     }
 
     render(data = {}) {
-        if (this.kind === 'v2')
-            return this.#renderV2(data);
-
-        if (this.kind === 'legacy')
-            return this.#renderLegacy(data);
-
-        throw new Error('Template has no <template data-template> or legacy injection keys');
-    }
-
-    #renderV2(data) {
         const wrapper = document.createElement('div');
         wrapper.appendChild(this.templateContent.cloneNode(true));
 
@@ -100,17 +68,5 @@ export class TemplateRenderer {
         }
 
         return wrapper.children.length === 1 ? wrapper.firstElementChild : wrapper;
-    }
-
-    #renderLegacy(data) {
-        if (!this.legacyRoot)
-            throw new Error('Template has no <template data-template> or legacy injection keys');
-
-        const wrapper = document.createElement('div');
-        wrapper.appendChild(this.legacyRoot.cloneNode(true));
-
-        new Templater(wrapper).render(data);
-
-        return wrapper.firstElementChild;
     }
 }
