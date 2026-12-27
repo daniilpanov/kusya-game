@@ -909,3 +909,45 @@
     opacity: 0.4;
     cursor: not-allowed;
 }
+
+/* ===== Downloads dropdown ===== */
+
+.download-menu-wrap {
+    position: relative;
+}
+
+.download-menu {
+    position: absolute;
+    right: 0;
+    top: calc(100% + 6px);
+    z-index: 60;
+    min-width: 240px;
+    display: flex;
+    flex-direction: column;
+    background: #fff;
+    border: 1px solid #d0d4da;
+    border-radius: 8px;
+    box-shadow: 0 10px 34px rgba(0, 0, 0, 0.22);
+    padding: 6px;
+}
+
+.download-menu button {
+    border: none;
+    background: transparent;
+    text-align: left;
+    padding: 8px 10px;
+    border-radius: 6px;
+    cursor: pointer;
+    font: inherit;
+    font-size: 13px;
+}
+
+.download-menu button:hover {
+    background: #eef3fb;
+}
+
+.download-menu hr {
+    border: none;
+    border-top: 1px solid #e2e6ec;
+    margin: 5px 4px;
+}

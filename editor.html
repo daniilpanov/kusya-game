@@ -26,7 +26,18 @@
             <select id="sceneSelect" title="Сцена" disabled>
                 <option value="">Сначала выберите игру</option>
             </select>
-            <button id="exportBtn" disabled>Скачать .act</button>
+            <div class="download-menu-wrap">
+                <button id="exportBtn" disabled>⤓ Скачать исходники ▾</button>
+                <div id="downloadMenu" class="download-menu hidden">
+                    <button type="button" data-download="scene">Сцена (.act)</button>
+                    <button type="button" data-download="templates">Шаблоны…</button>
+                    <hr>
+                    <button type="button" data-download="game-zip">Вся игра (.zip)</button>
+                    <button type="button" data-download="game-tar">Вся игра (.tar.gz)</button>
+                    <button type="button" data-download="assets-zip">Только ассеты (.zip)</button>
+                    <button type="button" data-download="assets-tar">Только ассеты (.tar.gz)</button>
+                </div>
+            </div>
             <button id="saveBtn" disabled title="Перезаписать файл сцены на сервере">Сохранить на сервер</button>
             <button id="createGameBtn" type="button" title="Создать новую игру">+ Игра</button>
             <button id="editInfoBtn" type="button" disabled title="Название и описание игры">✎ Описание</button>

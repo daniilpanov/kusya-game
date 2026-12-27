@@ -14,7 +14,7 @@ RewriteRule ^api/games/([^/]+)/?$ api/games.php [QSA,L]
 RewriteRule ^api/games/([^/]+)/scenes/([^/]+)/?$ api/scene.php [QSA,L]
 
 # Game management (info/duplicate/archive/assets)
-RewriteRule ^api/games/([^/]+)/(info|duplicate|archive|assets)/?$ api/game.php [QSA,L]
+RewriteRule ^api/games/([^/]+)/(info|duplicate|archive|assets|download-templates)/?$ api/game.php [QSA,L]
 
 # PHP config
 <FilesMatch "\.php$">

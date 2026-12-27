@@ -36,6 +36,7 @@ export class ScenesEditor {
         this.$gameSelect = document.getElementById('gameSelect');
         this.$sceneSelect = document.getElementById('sceneSelect');
         this.$exportBtn = document.getElementById('exportBtn');
+        this.$downloadMenu = document.getElementById('downloadMenu');
         this.$saveBtn = document.getElementById('saveBtn');
         this.$createGameBtn = document.getElementById('createGameBtn');
         this.$editInfoBtn = document.getElementById('editInfoBtn');
@@ -135,7 +136,16 @@ export class ScenesEditor {
     async init() {
         this.$gameSelect.addEventListener('change', () => this.loadGame(this.$gameSelect.value).catch(e => this.setStatus(e.message, 'error')));
         this.$sceneSelect.addEventListener('change', () => this.loadScene(this.$sceneSelect.value).catch(e => this.setStatus(e.message, 'error')));
-        this.$exportBtn.addEventListener('click', () => this.exportScene());
+        this.$exportBtn.addEventListener('click', event => {
+            event.stopPropagation();
+            this.$downloadMenu.classList.toggle('hidden');
+        });
+        document.addEventListener('click', event => {
+            if (!event.target.closest('.download-menu-wrap'))
+                this.$downloadMenu?.classList.add('hidden');
+        });
+        this.$downloadMenu.querySelectorAll('[data-download]').forEach(btn =>
+            btn.addEventListener('click', () => this.downloadSource(btn.dataset.download)));
         this.$saveBtn.addEventListener('click', () => this.saveScene().catch(e => this.setStatus(e.message, 'error')));
         this.$createGameBtn.addEventListener('click', () => this.createGameFlow().catch(e => this.setStatus(e.message, 'error')));
         this.$editInfoBtn.addEventListener('click', () => this.editInfoFlow().catch(e => this.setStatus(e.message, 'error')));
@@ -962,6 +972,84 @@ export class ScenesEditor {
             throw new Error('round-trip проверка не совпала');
 
         return text;
+    }
+
+    async downloadBlobUrl(url, filename, options = {}) {
+        const response = await fetch(url, options);
+        if (!response.ok) {
+            const data = await response.json().catch(() => ({}));
+            throw new Error(data.error || `Скачивание не удалось (HTTP ${response.status})`);
+        }
+        const blob = await response.blob();
+        const objectUrl = URL.createObjectURL(blob);
+        const link = document.createElement('a');
+        link.href = objectUrl;
+        link.download = filename;
+        link.click();
+        setTimeout(() => URL.revokeObjectURL(objectUrl), 4000);
+    }
+
+    async downloadSource(kind) {
+        this.$downloadMenu.classList.add('hidden');
+        const id = this.currentGameId();
+        if (!id)
+            return;
+        try {
+            switch (kind) {
+                case 'scene':
+                    this.exportScene();
+                    break;
+                case 'templates':
+                    await this.downloadTemplatesFlow(id);
+                    break;
+                case 'game-zip':
+                    await this.downloadBlobUrl(`/api/games/${id}/archive?format=zip&scope=all`, `${id}.zip`);
+                    break;
+                case 'game-tar':
+                    await this.downloadBlobUrl(`/api/games/${id}/archive?format=tar.gz&scope=all`, `${id}.tar.gz`);
+                    break;
+                case 'assets-zip':
+                    await this.downloadBlobUrl(`/api/games/${id}/archive?format=zip&scope=assets`, `${id}-assets.zip`);
+                    break;
+                case 'assets-tar':
+                    await this.downloadBlobUrl(`/api/games/${id}/archive?format=tar.gz&scope=assets`, `${id}-assets.tar.gz`);
+                    break;
+            }
+        } catch (error) {
+            this.setStatus(error.message, 'error');
+        }
+    }
+
+    async downloadTemplatesFlow(id) {
+        const labels = {
+            dialog: 'Диалог',
+            choices: 'Выборы',
+            sceneTitle: 'Заголовок сцены',
+            styles: 'Стили',
+        };
+        const entries = Object.entries(this.descriptor?.templates ?? {});
+        if (!entries.length)
+            return this.setStatus('У игры нет шаблонов', 'error');
+
+        const fields = entries.map(([slot, file]) => ({
+            name: file,
+            label: labels[slot] ?? slot,
+            type: 'checkbox',
+            value: true,
+        }));
+        const values = await this.openFormModal('Скачать шаблоны', fields, 'Скачать');
+        if (!values)
+            return;
+        const files = entries.map(([, file]) => file).filter(file => values[file]);
+        if (!files.length)
+            return this.setStatus('Ничего не выбрано', 'error');
+
+        await this.downloadBlobUrl(`/api/games/${id}/download-templates`, `${id}-templates.zip`, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ files }),
+        });
+        this.setStatus(`Скачено шаблонов: ${files.length}`, 'success');
     }
 
     exportScene() {

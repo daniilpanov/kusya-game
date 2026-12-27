@@ -28,6 +28,10 @@ try {
             requireMethod('GET');
             archiveGame($gameId);
             break;
+        case 'download-templates':
+            requireMethod('POST');
+            downloadTemplates($gameId);
+            break;
         case 'assets':
             requireMethod('POST');
             uploadAsset($gameId);
@@ -209,14 +213,14 @@ function archiveGame(string $gameId): void
 {
     $dir = requireGameDir($gameId);
 
-    if (!class_exists('ZipArchive'))
-        throw new Exception('ZipArchive is not available on the server', 500);
+    $format = strtolower((string) ($_GET['format'] ?? 'zip'));
+    if (!in_array($format, ['zip', 'tar.gz'], true))
+        throw new Exception('Invalid archive format (zip or tar.gz)', 400);
+    $scope = strtolower((string) ($_GET['scope'] ?? 'all'));
+    if (!in_array($scope, ['all', 'assets'], true))
+        throw new Exception('Invalid archive scope (all or assets)', 400);
 
-    $zipPath = sys_get_temp_dir() . DIRECTORY_SEPARATOR . 'kusya-' . $gameId . '-' . bin2hex(random_bytes(4)) . '.zip';
-    $zip = new ZipArchive();
-    if ($zip->open($zipPath, ZipArchive::CREATE | ZipArchive::OVERWRITE) !== true)
-        throw new Exception('Failed to create archive', 500);
-
+    $files = []; // [absolute path, relative path]
     $iterator = new RecursiveIteratorIterator(
         new RecursiveDirectoryIterator($dir, FilesystemIterator::SKIP_DOTS)
     );
@@ -226,12 +230,92 @@ function archiveGame(string $gameId): void
         $path = $file->getPathname();
         if (str_ends_with($path, '.bak'))
             continue;
-        $zip->addFile($path, substr($path, strlen($dir) + 1));
+        $rel = str_replace(DIRECTORY_SEPARATOR, '/', substr($path, strlen($dir) + 1));
+        if ($scope === 'assets'
+            && !str_starts_with($rel, 'bg/')
+            && !str_starts_with($rel, 'sprites/')
+            && !str_starts_with($rel, 'misc/'))
+            continue;
+        $files[] = [$path, $rel];
     }
+
+    $suffix = $scope === 'assets' ? '-assets' : '';
+    $tmpBase = sys_get_temp_dir() . DIRECTORY_SEPARATOR . 'kusya-' . $gameId . '-' . bin2hex(random_bytes(4));
+
+    if ($format === 'zip') {
+        if (!class_exists('ZipArchive'))
+            throw new Exception('ZipArchive is not available on the server', 500);
+        $archivePath = $tmpBase . '.zip';
+        $zip = new ZipArchive();
+        if ($zip->open($archivePath, ZipArchive::CREATE | ZipArchive::OVERWRITE) !== true)
+            throw new Exception('Failed to create archive', 500);
+        foreach ($files as [$path, $rel])
+            $zip->addFile($path, $rel);
+        $zip->close();
+        $mime = 'application/zip';
+        $filename = $gameId . $suffix . '.zip';
+    } else {
+        if (!class_exists('PharData'))
+            throw new Exception('PharData is not available on the server', 500);
+        $tarPath = $tmpBase . '.tar';
+        $phar = new PharData($tarPath);
+        foreach ($files as [$path, $rel])
+            $phar->addFile($path, $rel);
+        $gz = $phar->compress(Phar::GZ);
+        unset($phar, $gz);
+        $archivePath = $tarPath . '.gz';
+        $mime = 'application/gzip';
+        $filename = $gameId . $suffix . '.tar.gz';
+    }
+
+    header('Content-Type: ' . $mime);
+    header('Content-Disposition: attachment; filename="' . $filename . '"');
+    header('Content-Length: ' . filesize($archivePath));
+    readfile($archivePath);
+    unlink($archivePath);
+    if ($format === 'tar.gz')
+        unlink(substr($archivePath, 0, -3)); // the intermediate .tar
+}
+
+function downloadTemplates(string $gameId): void
+{
+    $dir = requireGameDir($gameId);
+    $payload = readJsonBody();
+
+    $requested = $payload['files'] ?? null;
+    if (!is_array($requested) || !$requested)
+        throw new Exception('Body must be JSON: {"files": ["<template file>", ...]}', 400);
+
+    $sections = descriptorLoad($dir . DIRECTORY_SEPARATOR . 'config' . DIRECTORY_SEPARATOR . 'descriptor.toml');
+    $allowed = [];
+    $templatesIndex = descriptorSectionIndex($sections, ['templates']);
+    if ($templatesIndex !== null)
+        $allowed = array_values($sections[$templatesIndex]['kv']);
+
+    $selected = [];
+    foreach ($requested as $file) {
+        $file = (string) $file;
+        if (!in_array($file, $allowed, true))
+            throw new Exception("Template \"$file\" is not registered in the game descriptor", 400);
+        $path = $dir . DIRECTORY_SEPARATOR . str_replace('/', DIRECTORY_SEPARATOR, $file);
+        if (!is_file($path))
+            throw new Exception("Template file \"$file\" not found", 404);
+        $selected[] = [$path, $file];
+    }
+
+    if (!class_exists('ZipArchive'))
+        throw new Exception('ZipArchive is not available on the server', 500);
+
+    $zipPath = sys_get_temp_dir() . DIRECTORY_SEPARATOR . 'kusya-' . $gameId . '-templates-' . bin2hex(random_bytes(4)) . '.zip';
+    $zip = new ZipArchive();
+    if ($zip->open($zipPath, ZipArchive::CREATE | ZipArchive::OVERWRITE) !== true)
+        throw new Exception('Failed to create archive', 500);
+    foreach ($selected as [$path, $rel])
+        $zip->addFile($path, $rel);
     $zip->close();
 
     header('Content-Type: application/zip');
-    header('Content-Disposition: attachment; filename="' . $gameId . '.zip"');
+    header('Content-Disposition: attachment; filename="' . $gameId . '-templates.zip"');
     header('Content-Length: ' . filesize($zipPath));
     readfile($zipPath);
     unlink($zipPath);
