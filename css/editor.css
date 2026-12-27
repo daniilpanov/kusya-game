@@ -430,6 +430,26 @@
     cursor: grabbing;
 }
 
+/* Overlay layers (scene title, dialog, choices) sit above the sprites but
+   must not swallow their drags in the editor: only the editable text
+   slots and choice buttons take hits. Higher specificity than the
+   per-game scoped styles injected into the preview. */
+.stage-scale-inner .stage-preview .scene-title,
+.stage-scale-inner .stage-preview .dialogue-container,
+.stage-scale-inner .stage-preview .choices-container {
+    pointer-events: none;
+}
+
+.stage-scale-inner .stage-preview [data-live-edit],
+.stage-scale-inner .stage-preview .choices-container button {
+    pointer-events: auto;
+}
+
+.live-sprite.drag-out {
+    opacity: 0.35;
+    outline: 2px dashed #b02a2a;
+}
+
 .live-sprite.selected {
     outline: 2px solid #4da3ff;
     outline-offset: -2px;
@@ -838,6 +858,41 @@
 
 .flow-edge-open-btn {
     text-align: left;
+}
+
+.flow-node-action-row {
+    display: inline-flex;
+    align-items: center;
+    gap: 2px;
+}
+
+.flow-node-action-delete {
+    padding: 0 5px;
+}
+
+.flow-node-action-hint {
+    color: #556;
+    font-style: italic;
+    font-size: 12px;
+}
+
+/* Action form inside the graph node inspector: full-width row under the
+   action list so fields stay usable instead of squeezing into the bar. */
+.flow-node-action-form {
+    display: block;
+    flex: 1 1 100%;
+    border-top: 1px solid #dfe4ec;
+    padding-top: 6px;
+}
+
+.flow-node-action-form .field-row {
+    flex-wrap: wrap;
+}
+
+.flow-node-action-form input,
+.flow-node-action-form select,
+.flow-node-action-form textarea {
+    max-width: 100%;
 }
 
 .flow-operand-controls {
