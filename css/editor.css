@@ -866,6 +866,59 @@
     gap: 2px;
 }
 
+/* Node inspector sections: full-width blocks stacked in the info bar */
+.flow-node-section {
+    display: block;
+    flex: 1 1 100%;
+    border-top: 1px solid #dfe4ec;
+    padding-top: 6px;
+    margin-top: 2px;
+}
+
+.flow-node-section:first-child {
+    border-top: none;
+    margin-top: 0;
+    padding-top: 0;
+}
+
+.flow-node-section-title {
+    display: block;
+    font-size: 11px;
+    font-weight: 700;
+    letter-spacing: 0.04em;
+    text-transform: uppercase;
+    color: #7a8494;
+    margin-bottom: 4px;
+}
+
+.flow-node-subsection-label {
+    display: inline-block;
+    width: 100%;
+    margin-top: 6px;
+    font-weight: 600;
+}
+
+.flow-node-add-action-row,
+.flow-node-create-transition-row {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    flex-wrap: wrap;
+    margin-top: 6px;
+}
+
+.flow-node-create-transition-row {
+    display: flex;
+}
+
+.flow-node-add-action-select {
+    max-width: 220px;
+}
+
+.flow-implicit-open-btn {
+    font-weight: 600;
+}
+
 .flow-node-action-delete {
     padding: 0 5px;
 }
