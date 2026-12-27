@@ -52,5 +52,6 @@ export class PersonController {
         const sprite = this.spritesMap[this.currentSprite];
         for (const side of ["left", "right", "top", "bottom"])
             sprite.style[side] = styles[side];
+        sprite.style.transform = styles.transform ?? '';
     }
 }

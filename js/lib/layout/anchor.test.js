@@ -11,34 +11,41 @@ const RESOLUTIONS = [
 ];
 
 for (const viewport of RESOLUTIONS) {
-    // center snaps to full-stretch on any screen
+    // center: anchor point in the middle, box shifted back by half its size
     assert.deepEqual(
         computeAnchorStyles(0.5, 0.5, viewport),
-        { left: '0px', right: '0px', top: '0px', bottom: '0px' },
+        {
+            left: `${viewport.width * 0.5}px`,
+            right: '',
+            top: `${viewport.height * 0.5}px`,
+            bottom: '',
+            transform: 'translate(-50%, -50%)',
+        },
         `${viewport.name}: center`,
     );
 
-    // left-bottom quarter: offsets from left/bottom edges
+    // left-bottom quarter: the box keeps 25% of itself left of the anchor
+    // point horizontally and 75% above it vertically (y is inverted)
     const quarter = computeAnchorStyles(0.25, 0.25, viewport);
     assert.equal(quarter.left, `${viewport.width * 0.25}px`, `${viewport.name}: left`);
     assert.equal(quarter.right, '', `${viewport.name}: left clears right`);
-    assert.equal(quarter.bottom, `${viewport.height * 0.25}px`, `${viewport.name}: bottom`);
-    assert.equal(quarter.top, '', `${viewport.name}: bottom clears top`);
+    assert.equal(quarter.top, `${viewport.height * 0.75}px`, `${viewport.name}: top`);
+    assert.equal(quarter.bottom, '', `${viewport.name}: bottom clears bottom`);
+    assert.equal(quarter.transform, 'translate(-25%, -75%)', `${viewport.name}: quarter shift`);
 
     // right-top quarter mirrors
     const mirrored = computeAnchorStyles(0.75, 0.75, viewport);
-    assert.equal(mirrored.right, `${viewport.width * 0.25}px`, `${viewport.name}: right`);
-    assert.equal(mirrored.left, '', `${viewport.name}: right clears left`);
-    assert.equal(mirrored.top, `${viewport.height * 0.25}px`, `${viewport.name}: top`);
-    assert.equal(mirrored.bottom, '', `${viewport.name}: top clears bottom`);
+    assert.equal(mirrored.left, `${viewport.width * 0.75}px`, `${viewport.name}: mirrored left`);
+    assert.equal(mirrored.top, `${viewport.height * 0.25}px`, `${viewport.name}: mirrored top`);
+    assert.equal(mirrored.transform, 'translate(-75%, -25%)', `${viewport.name}: mirrored shift`);
 
-    // near-center values snap like the runtime epsilon requires
-    const snapped = computeAnchorStyles(0.5 + 0.005, 0.5 - 0.005, viewport);
-    assert.deepEqual(snapped, { left: '0px', right: '0px', top: '0px', bottom: '0px' });
-
-    // clamping keeps sprites on screen at extremes
-    assert.equal(computeAnchorStyles(1, 0, viewport).right, '0px');
-    assert.equal(computeAnchorStyles(0, 1, viewport).left, '0px');
+    // extremes are flush with the container edges
+    const extremes = computeAnchorStyles(1, 0, viewport);
+    assert.equal(extremes.left, `${viewport.width}px`, `${viewport.name}: right edge anchor`);
+    assert.equal(extremes.transform, 'translate(-100%, -100%)', `${viewport.name}: flush right-bottom`);
+    const opposite = computeAnchorStyles(0, 1, viewport);
+    assert.equal(opposite.left, '0px', `${viewport.name}: left edge anchor`);
+    assert.equal(opposite.transform, 'translate(0%, 0%)', `${viewport.name}: flush left-top`);
 }
 
 {
@@ -50,6 +57,25 @@ for (const viewport of RESOLUTIONS) {
     const fromString = computeAnchorStyles('0.25', '0.75', RESOLUTIONS[2]);
     assert.equal(fromString.left, `${1024 * 0.25}px`);
     assert.equal(fromString.top, `${768 * 0.25}px`);
+
+    // crossing the center is continuous: no snap plateau and no jump —
+    // successive left offsets and shifts change by single small steps
+    const viewport = RESOLUTIONS[0];
+    const parse = styles => ({
+        left: Number.parseFloat(styles.left),
+        shiftX: Number.parseFloat(styles.transform.match(/translate\((-?[\d.]+)%/)[1]),
+    });
+    let previous = null;
+    for (let i = 40; i <= 60; ++i) {
+        const current = parse(computeAnchorStyles(i / 100, 0.5, viewport));
+        if (previous) {
+            const dLeft = current.left - previous.left;
+            const dShift = current.shiftX - previous.shiftX;
+            assert.ok(dLeft > 0 && dLeft <= viewport.width * 0.011, `x step ${i}: left moves smoothly (${dLeft})`);
+            assert.ok(dShift < 0 && dShift >= -1.01, `x step ${i}: shift moves smoothly (${dShift})`);
+        }
+        previous = current;
+    }
 }
 
 console.log('All anchor tests passed!');

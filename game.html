@@ -110,14 +110,18 @@
     });
 
     window.addEventListener("click", ev => {
-        const isButtonClicked = ev.target.tagName === "BUTTON" || ev.target.tagName === "A";
+        // Choice variants may contain nested elements (v2 templates wrap
+        // the text in a span): a click anywhere inside a button/link
+        // counts as a button click, not just clicks on the tag itself.
+        const clickedButton = ev.target.closest?.("button, a");
+        const isButtonClicked = !!clickedButton;
 
-        if (isButtonClicked && (ev.target.id === "menuBtn" || !ev.target.closest(".game-container")))
+        if (isButtonClicked && (clickedButton.id === "menuBtn" || !ev.target.closest(".game-container")))
             return;
 
         if (isButtonClicked) {
-            const choiceId = ev.target.closest?.('[data-choice-variant]')?.dataset.choiceId ?? ev.target.getAttribute("data-bs-event-choice-id");
-            const choiceVariant = ev.target.closest?.('[data-choice-variant]')?.dataset.choiceVariant ?? ev.target.getAttribute("data-bs-event-choice-variant");
+            const choiceId = ev.target.closest?.('[data-choice-variant]')?.dataset.choiceId ?? ev.target.closest?.('[data-bs-event-choice-id]')?.getAttribute("data-bs-event-choice-id");
+            const choiceVariant = ev.target.closest?.('[data-choice-variant]')?.dataset.choiceVariant ?? ev.target.closest?.('[data-bs-event-choice-variant]')?.getAttribute("data-bs-event-choice-variant");
 
             game.tryDoNextActionsGroup(true, {
                 eventChoiceId: choiceId,
