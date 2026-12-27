@@ -430,6 +430,26 @@
     cursor: grabbing;
 }
 
+/* Overlay layers (scene title, dialog, choices) sit above the sprites but
+   must not swallow their drags in the editor: only the editable text
+   slots and choice buttons take hits. Higher specificity than the
+   per-game scoped styles injected into the preview. */
+.stage-scale-inner .stage-preview .scene-title,
+.stage-scale-inner .stage-preview .dialogue-container,
+.stage-scale-inner .stage-preview .choices-container {
+    pointer-events: none;
+}
+
+.stage-scale-inner .stage-preview [data-live-edit],
+.stage-scale-inner .stage-preview .choices-container button {
+    pointer-events: auto;
+}
+
+.live-sprite.drag-out {
+    opacity: 0.35;
+    outline: 2px dashed #b02a2a;
+}
+
 .live-sprite.selected {
     outline: 2px solid #4da3ff;
     outline-offset: -2px;

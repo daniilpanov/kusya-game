@@ -24,6 +24,8 @@ export class LiveStageView {
         onInsertPerson = () => {},
         onSetBackground = () => {},
         onHidePerson = () => {},
+        onRemovePerson = () => {},
+        onDeleteAction = () => {},
         onApplyOverlayEdit = () => {},
         onChangePersonSprite = () => {},
         onOpenGraphEdge = () => {},
@@ -41,6 +43,8 @@ export class LiveStageView {
         this.onInsertPerson = onInsertPerson;
         this.onSetBackground = onSetBackground;
         this.onHidePerson = onHidePerson;
+        this.onRemovePerson = onRemovePerson;
+        this.onDeleteAction = onDeleteAction;
         this.onApplyOverlayEdit = onApplyOverlayEdit;
         this.onChangePersonSprite = onChangePersonSprite;
         this.onOpenGraphEdge = onOpenGraphEdge;
@@ -70,6 +74,18 @@ export class LiveStageView {
 
         this._onRootPointerDown = event => this._handleSpritePointerDown(event);
         this._onRootClick = event => this._handleRootClick(event);
+        this._onRootContextMenu = event => this._handleSpriteContextMenu(event);
+
+        // Delete key removes the selected person from the scene at the
+        // cursor (same one-click path as the inspector button).
+        document.addEventListener('keydown', event => {
+            if (!this.visible || !this.selectedPersonId || event.key !== 'Delete')
+                return;
+            if (event.target?.closest?.('input, textarea, select, [contenteditable]'))
+                return;
+            event.preventDefault();
+            this.onRemovePerson(this.selectedPersonId);
+        });
 
         els.stageBox.addEventListener('dragover', event => {
             event.preventDefault();
@@ -209,6 +225,7 @@ export class LiveStageView {
             if (this._previewRootEl) {
                 this._previewRootEl.removeEventListener('pointerdown', this._onRootPointerDown);
                 this._previewRootEl.removeEventListener('click', this._onRootClick);
+                this._previewRootEl.removeEventListener('contextmenu', this._onRootContextMenu);
                 this._previewRootEl.remove();
                 this._previewRootEl = null;
             }
@@ -221,6 +238,7 @@ export class LiveStageView {
             this._previewRootEl = preview.root;
             preview.root.addEventListener('pointerdown', this._onRootPointerDown);
             preview.root.addEventListener('click', this._onRootClick);
+            preview.root.addEventListener('contextmenu', this._onRootContextMenu);
             this._inner.appendChild(preview.root);
             return preview;
         })();
@@ -356,8 +374,23 @@ export class LiveStageView {
         const root = this._preview?.root;
         if (!root)
             return;
-        for (const el of root.querySelectorAll('.live-sprite'))
+        for (const el of root.querySelectorAll('.live-sprite')) {
             el.classList.toggle('selected', el.dataset.personId === this.selectedPersonId);
+            el.title = 'Перетаскивайте, чтобы двигать; за край сцены, правым кликом или Delete — убрать со сцены';
+        }
+    }
+
+    _handleSpriteContextMenu(event) {
+        const spriteEl = event.target.closest?.('.live-sprite');
+        if (!spriteEl)
+            return;
+        const personId = spriteEl.dataset.personId;
+        if (!personId || !this._snapshot?.persons?.[personId])
+            return;
+        event.preventDefault();
+        this.selectedPersonId = personId;
+        this._markSelectedSprite();
+        this.onRemovePerson(personId);
     }
 
 
@@ -390,6 +423,7 @@ export class LiveStageView {
         const startClient = { x: event.clientX, y: event.clientY };
         let last = { ...startEntry };
         let moved = false;
+        let outside = false;
         let finished = false;
 
         const hideGuides = () => {
@@ -405,9 +439,15 @@ export class LiveStageView {
                 return;
             moved = true;
 
-            const anchor = pointerToAnchor(
-                moveEvent.clientX, moveEvent.clientY,
-                this._preview.root.getBoundingClientRect());
+            // Dragging past the stage edge means "remove from scene":
+            // flag it visually and act on release instead of writing a
+            // clamped edge position.
+            const rect = this._preview.root.getBoundingClientRect();
+            outside = moveEvent.clientX < rect.left || moveEvent.clientX > rect.right
+                || moveEvent.clientY < rect.top || moveEvent.clientY > rect.bottom;
+            spriteEl.classList.toggle('drag-out', outside);
+
+            const anchor = pointerToAnchor(moveEvent.clientX, moveEvent.clientY, rect);
             if (!anchor || !startPointer)
                 return;
             // Keep the grab offset: the anchor follows the pointer DELTA
@@ -445,7 +485,10 @@ export class LiveStageView {
             finished = true;
             cleanup();
             hideGuides();
-            if (moved)
+            spriteEl.classList.remove('drag-out');
+            if (moved && outside)
+                this.onRemovePerson(personId);
+            else if (moved)
                 this.onDragEnd(personId, entry.spriteId, last.x, last.y);
         };
 
@@ -818,9 +861,18 @@ export class LiveStageView {
             const hideBtn = document.createElement('button');
             hideBtn.type = 'button';
             hideBtn.className = 'mini-btn stage-hide-btn';
-            hideBtn.textContent = 'Скрыть персонажа';
+            hideBtn.textContent = 'Скрыть с этого места';
+            hideBtn.title = 'Вставить hidePerson перед курсором';
             hideBtn.addEventListener('click', () => this.onHidePerson(selectedId));
             box.appendChild(hideBtn);
+
+            const removeBtn = document.createElement('button');
+            removeBtn.type = 'button';
+            removeBtn.className = 'mini-btn stage-remove-btn danger';
+            removeBtn.textContent = 'Убрать со сцены';
+            removeBtn.title = 'Удаляет появление персонажа в этой группе (правый клик по спрайту, перетаскивание за край сцены и Delete делают то же)';
+            removeBtn.addEventListener('click', () => this.onRemovePerson(selectedId));
+            box.appendChild(removeBtn);
         }
 
         // Cursor action: ONE edit path per action kind.
@@ -864,6 +916,15 @@ export class LiveStageView {
             } else {
                 hint('Редактируется прямо на сцене: текст — кликом по оверлею, персонаж — перетаскиванием.');
             }
+
+            const deleteActionBtn = document.createElement('button');
+            deleteActionBtn.type = 'button';
+            deleteActionBtn.className = 'mini-btn stage-delete-action-btn danger';
+            deleteActionBtn.textContent = 'Удалить действие';
+            deleteActionBtn.title = `Убрать "${cursorAction.name}" из группы (отмена — Ctrl+Z)`;
+            deleteActionBtn.addEventListener('click', () =>
+                this.onDeleteAction(dataNow.cursor.groupIndex, dataNow.cursor.actionIndex));
+            box.appendChild(deleteActionBtn);
         } else if (!entry) {
             hint('Кликните персонажа на сцене или выберите действие на таймлайне');
         }

@@ -14,7 +14,7 @@ import {
     findGroupKeyError,
 } from '#/lib/act/ast-editor.js';
 import { LiveStageView } from '#/editor-stage.js';
-import { resolveDragDestination, applyDragDestination, setActionPersonSprite, actionPersonId } from '#/lib/scene/drag-binding.js';
+import { resolveDragDestination, applyDragDestination, setActionPersonSprite, actionPersonId, isPlacementAction } from '#/lib/scene/drag-binding.js';
 import { buildStageSnapshot } from '#/lib/scene/stage-state.js';
 import { buildEditorContext } from '#/editor-context.js';
 import { buildFlowGraph, resolveEdgeAction } from '#/lib/flow/flow-graph.js';
@@ -85,6 +85,8 @@ export class ScenesEditor {
             onInsertPerson: (...args) => this.onStageInsertPerson(...args),
             onSetBackground: bg => this.onStageSetBackground(bg),
             onHidePerson: personId => this.onStageHidePerson(personId),
+            onRemovePerson: personId => this.removePersonFromScene(personId),
+            onDeleteAction: (g, a) => this.deleteActionAt(g, a),
             onApplyOverlayEdit: (source, patch) => this.onStageApplyOverlayEdit(source, patch),
             onChangePersonSprite: (personId, sprite) => this.onStageChangePersonSprite(personId, sprite),
             onOpenGraphEdge: (g, a) => this.openStageGraphEdge(g, a),
@@ -844,6 +846,64 @@ export class ScenesEditor {
         this.pushHistory();
         action.args = args;
         this._stageRerender();
+    }
+
+    deleteActionAt(groupIndex, actionIndex) {
+        const group = this.ast?.groups[groupIndex];
+        const action = group?.actions[actionIndex];
+        if (!group || !action)
+            return;
+
+        this.pushHistory();
+        removeAction(group, actionIndex);
+        if (this.stageCursor.groupIndex === groupIndex) {
+            if (actionIndex < this.stageCursor.actionIndex)
+                --this.stageCursor.actionIndex;
+            else if (actionIndex === this.stageCursor.actionIndex)
+                this.stageCursor.actionIndex = Math.min(
+                    actionIndex, group.actions.length - 1);
+        }
+        this._stageRerender();
+        this.setStatus(`Действие ${describeAction(action.name)?.title ?? action.name} удалено`);
+    }
+
+    // Direct removal from the scene at the cursor (inspector button,
+    // sprite context menu, drag past the edge, Delete key): delete the
+    // person's placement actions in the cursor group up to the cursor,
+    // and if the person still shows up from an earlier group, insert
+    // hidePerson in one click instead of making the user add it by hand.
+    removePersonFromScene(personId) {
+        if (!this.ast)
+            return;
+        const group = this.ast.groups[this.stageCursor.groupIndex];
+        if (!group)
+            return this.setStatus('Сначала выберите группу', 'error');
+
+        this.pushHistory();
+        const upTo = this.stageCursor.actionIndex >= 0
+            ? Math.min(this.stageCursor.actionIndex, group.actions.length - 1)
+            : -1;
+        for (let ai = upTo; ai >= 0; --ai) {
+            if (!isPlacementAction(group.actions[ai], personId))
+                continue;
+            removeAction(group, ai);
+            if (ai <= this.stageCursor.actionIndex)
+                --this.stageCursor.actionIndex;
+        }
+
+        const snap = buildStageSnapshot(this.ast.groups, this.stageCursor, {});
+        if (snap.persons[personId]?.visible) {
+            const pos = this.stageCursor.actionIndex >= 0
+                ? Math.min(this.stageCursor.actionIndex, group.actions.length)
+                : 0;
+            insertAction(group, pos, createAction('hidePerson', [personId]));
+            this.stageCursor.actionIndex = pos;
+        } else if (this.stageCursor.actionIndex >= group.actions.length) {
+            this.stageCursor.actionIndex = group.actions.length - 1;
+        }
+
+        this._stageRerender();
+        this.setStatus(`Персонаж ${personId} убран со сцены`);
     }
 
     onStageInsertAction(name) {
