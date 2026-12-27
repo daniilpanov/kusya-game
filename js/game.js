@@ -31,6 +31,7 @@ export class Game {
         this.descriptorUri = descriptorUri;
         this.variables = {};
         this._lastCheckpoint = null;
+        this._pendingProgressVisuals = null;
 
         this.handlersMap = Object.fromEntries(
             Object.entries(createHandlersMap()).map(([key, func]) => ([key, func.bind(this)])),
@@ -135,9 +136,12 @@ export class Game {
         this.sortedSceneKeys = Object.keys(scenes).sort();
 
         // Resume from a localStorage checkpoint when one exists: load the
-        // saved scene, reapply its visuals/variables, and park the cursor
-        // just before the saved group so the usual doNextActionsGroup()
-        // re-executes exactly that group.
+        // saved scene, restore variables/stats, and park the cursor just
+        // before the saved group so the usual doNextActionsGroup()
+        // re-executes exactly that group. The saved visuals are applied
+        // later (applyRestoredVisuals): sprite elements join the DOM and
+        // get the hidden class only after init() returns, so applying
+        // them here would be overwritten and restored persons vanish.
         let restored = false;
         const saved = loadProgress(this.gameResource);
         if (saved && this.sortedSceneKeys.includes(String(saved.sceneKey))) {
@@ -147,7 +151,7 @@ export class Game {
                 for (const [statsKey, value] of Object.entries(saved.stats))
                     if (this.stats?.[statsKey])
                         this.stats[statsKey].value = value;
-                this._applyProgressVisuals(saved);
+                this._pendingProgressVisuals = saved;
                 this.sceneController.currentActionsGroupIndex = saved.groupIndex - 1;
                 this._lastCheckpoint = saved;
                 restored = true;
@@ -227,7 +231,14 @@ export class Game {
         }
     }
 
-    _applyProgressVisuals(saved) {
+    // Apply the deferred checkpoint visuals once the sprites are in the
+    // DOM. Idempotent: the pending copy is cleared on first application.
+    applyRestoredVisuals() {
+        const saved = this._pendingProgressVisuals;
+        if (!saved)
+            return;
+        this._pendingProgressVisuals = null;
+
         if (saved.background && this.backgrounds?.[saved.background]) {
             this.bgWrapper.innerHTML = "";
             this.bgWrapper.appendChild(this.backgrounds[saved.background].img);
@@ -318,11 +329,13 @@ export class Game {
     }
 
     doActionsGroupByKey(key) {
+        this.applyRestoredVisuals();
         this._interruptBackgroundProcesses();
         return this.sceneController.doActionsGroupByKey(key);
     }
 
     doNextActionsGroup() {
+        this.applyRestoredVisuals();
         this._interruptBackgroundProcesses();
         return this.sceneController.doNextActionsGroup();
     }
