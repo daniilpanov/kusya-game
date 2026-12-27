@@ -22,7 +22,7 @@ js/
 ├── editor-preview.js — createStagePreview: live-превью сцены 16:9 из настоящих шаблонов игры
 ├── editor-context.js — buildEditorContext: ресурсы игры (persons/backgrounds/templates) с URL для превью
 ├── person.js       — PersonController: спрайты персонажей
-├── templater_typer_extension.js — регистрирует typer-инъекцию в Templater (side-effect при импорте)
+├── typer-extension.js — TyperExtension: печатающийся текст для слотов шаблонов (typeText рендерера)
 └── lib/
     ├── act/act-parser.js          — ActParser: парсер .act-файлов → AST { groups }; статический ActParser.parseArgs()
     ├── act/act-serializer.js      — ActSerializer: AST → текст .act (round-trip к парсеру)
@@ -35,8 +35,7 @@ js/
     ├── save/progress-save.js     — чекпоинты прогресса игры в localStorage (валидация формы, best-effort)
     ├── scene/stage-state.js      — редьюсер состояния сцены: applyActionToStage + buildStageSnapshot (фон/персонажи/оверлей + source-акции)
     ├── scene/drag-binding.js     — чистая логика драга Live-сцены: snap к бортикам, pointerToAnchor, умная запись (update/insert-move)
-    ├── templater/template-renderer.js — TemplateRenderer: рендер шаблонов v2 по слотам data-slot (+ legacy fallback на Templater)
-    ├── templater/templater.js     — HTML-шаблонизатор (legacy data-bs-injection-*)
+    ├── templater/template-renderer.js — TemplateRenderer: рендер шаблонов v2 по слотам data-slot
     ├── toml/toml.js               — вендорная либа (глобаль toml, классический скрипт)
     └── typer/typer.js             — печатающийся текст
 package.json         — {"type":"module"} + алиасы "#/*" для Node
@@ -59,7 +58,7 @@ import { ActParser } from '#/lib/act/act-parser.js';
 
 Исключение — `js/lib/toml/toml.js`: вендорная библиотека подключается классическим скриптом и даёт глобаль `toml` (используется в `Utils.fetchTOML`).
 
-Порядок side-effect'ов гарантируется порядком импортов: `game.js` импортирует `Templater`, затем `templater_typer_extension.js`, который регистрирует typer-хендлер.
+Порядок side-effect'ов гарантируется порядком импортов: `game.js` импортирует `typer-extension.js`, чей `TyperExtension.type` используется как `typeText` в `TemplateRenderer`.
 
 Работа через `file://` не поддерживается (CORS у модулей) — только через сервер (см. «Запуск»).
 
@@ -226,7 +225,6 @@ HTML-шаблоны диалогов/выборов/тайтла — контр�
 
 - Обязательные слоты: dialog — `text`; choices — `items` (плюс опц. `author`/`text`); sceneTitle — `title`. Отсутствие слота = понятная ошибка загрузки. Классы внутри — свободные (префикс `ng--` — конвенция демо).
 - `TemplateRenderer` (`js/lib/templater/template-renderer.js`) один для игры и редактора: свежий клон на каждый рендер, текст через `textContent` (`data-html` на слоте — явный opt-in для HTML), тайпер — опция рендера только в игре. Варианты выбора клонируются из `[data-item-template]`, получают `dataset.choiceVariant/choiceId`.
-- Старые шаблоны с `data-bs-injection-*` продолжают работать (legacy fallback в рендерере; превью редактора заполняет их вручную).
 - Стили шаблонов должны быть относительны контейнеру (`%`, `cqh`), а не вьюпорту (`100dvw` ломает масштабированное превью редактора).
 
 ### Тестовый прогон в разных разрешениях
