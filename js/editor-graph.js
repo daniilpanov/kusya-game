@@ -4,6 +4,9 @@ import { layoutGraph } from '#/lib/flow/flow-layout.js';
 import { ExpressionsParser } from '#/lib/expressions/expressions.js';
 import { humanizeCondition } from '#/lib/expressions/humanize.js';
 import { parseConstructorCondition, buildCondition, COMPARISON_OPS } from '#/lib/expressions/condition-builder.js';
+import { renderActionForm } from '#/editor-action-form.js';
+
+const TRANSITION_ACTIONS = new Set(['goto', 'if', 'gotoScene', 'gotoNextScene']);
 
 const POSITIONS_STORAGE_KEY = 'kusya-flow-positions';
 const KIND_TITLES = {
@@ -33,6 +36,10 @@ export class FlowGraphView {
         onEditEdgeCondition = () => {},
         onRetargetEdge = () => {},
         onSelectAction = () => {},
+        onDeleteAction = () => {},
+        onApplyActionArgs = () => {},
+        onRenameGroup = () => {},
+        onDeleteGroup = () => {},
         onStatusMessage = () => {},
     }) {
         this.$canvas = canvas;
@@ -46,6 +53,10 @@ export class FlowGraphView {
         this.onEditEdgeCondition = onEditEdgeCondition;
         this.onRetargetEdge = onRetargetEdge;
         this.onSelectAction = onSelectAction;
+        this.onDeleteAction = onDeleteAction;
+        this.onApplyActionArgs = onApplyActionArgs;
+        this.onRenameGroup = onRenameGroup;
+        this.onDeleteGroup = onDeleteGroup;
         this.onStatusMessage = onStatusMessage;
 
         this.editor = null;
@@ -57,6 +68,8 @@ export class FlowGraphView {
         this.nodeKeyToId = new Map();
         this.edgeByPort = new Map(); // "outNodeId|output_N" -> edge
         this.selectedEdge = null;
+        this._infoMode = null; // 'node' | 'edge' — what the info bar shows
+        this._openNodeInfo = null; // {key, actionIndex} for sync() to reopen
         this.pendingEdge = null; // {sourceKey, targetKey} while entering a new if-condition
         this.labels = [];
         this.positionsKey = '';
@@ -172,6 +185,8 @@ export class FlowGraphView {
     hideInfo() {
         this.selectedEdge = null;
         this.pendingEdge = null;
+        this._infoMode = null;
+        this._openNodeInfo = null;
         this.$info.classList.add('hidden');
         this.$info.innerHTML = '';
     }
@@ -192,6 +207,8 @@ export class FlowGraphView {
     // Edge inspector: existing edge (edit condition / retarget / delete) or
     // a just-drawn pending if-wire (enter condition, then create).
     showEdgeInspector({ edge = null, pending = null } = {}) {
+        this._infoMode = 'edge';
+        this._openNodeInfo = null;
         const info = this.$info;
         info.innerHTML = '';
         const isIf = pending !== null || edge?.kind === EDGE_KINDS.IF;
@@ -573,10 +590,32 @@ export class FlowGraphView {
     }
 
     // Node inspector: outgoing transitions (click opens the edge
-    // inspector) and group actions (click moves the stage cursor).
-    showNodeInfo(key) {
+    // inspector), group actions (click selects the action and shows its
+    // form right here; transitions open the edge inspector instead),
+    // per-action delete, and group rename/delete.
+    showNodeInfo(key, selectedActionIndex = -1) {
         if (this.pendingEdge)
             return;
+
+        const data = this.getData() ?? {};
+        const node = this.graph.nodes.find(candidate => String(candidate.key) === String(key));
+        if (!node) {
+            this.hideInfo();
+            return;
+        }
+        const groupIndex = node.index;
+        const group = data.groups?.[groupIndex] ?? null;
+
+        let effectiveIndex = selectedActionIndex;
+        if ((effectiveIndex === undefined || effectiveIndex < 0)
+            && data.cursor?.groupIndex === groupIndex)
+            effectiveIndex = data.cursor.actionIndex ?? -1;
+        if (group && effectiveIndex >= group.actions.length)
+            effectiveIndex = group.actions.length - 1;
+
+        this._infoMode = 'node';
+        this._openNodeInfo = { key: String(key), actionIndex: effectiveIndex };
+
         const info = this.$info;
         info.innerHTML = '';
         this.selectedEdge = null;
@@ -586,6 +625,20 @@ export class FlowGraphView {
         head.textContent = `Группа [${key}]`;
         info.appendChild(head);
 
+        const renameBtn = document.createElement('button');
+        renameBtn.type = 'button';
+        renameBtn.className = 'mini-btn';
+        renameBtn.textContent = 'Переименовать';
+        renameBtn.title = 'Переименовать группу';
+        renameBtn.addEventListener('click', () => this.onRenameGroup(groupIndex));
+        const deleteGroupBtn = document.createElement('button');
+        deleteGroupBtn.type = 'button';
+        deleteGroupBtn.className = 'mini-btn danger';
+        deleteGroupBtn.textContent = 'Удалить группу';
+        deleteGroupBtn.title = 'Удалить группу со всеми действиями';
+        deleteGroupBtn.addEventListener('click', () => this.onDeleteGroup(groupIndex));
+        info.append(renameBtn, deleteGroupBtn);
+
         const outgoing = this.graph.edges.filter(edge =>
             String(this.groupKeyOfIndex(edge.from)) === String(key)
             && edge.kind !== EDGE_KINDS.IMPLICIT);
@@ -594,8 +647,8 @@ export class FlowGraphView {
             const row = document.createElement('span');
             row.className = 'flow-node-edge-row';
 
-            // Single edit path: the caption is a button opening the edge
-            // inspector (constructor/raw condition, target, delete there).
+            // Single edit path for transitions: the caption is a button
+            // opening the edge inspector (condition, target, delete there).
             const caption = document.createElement('button');
             caption.type = 'button';
             caption.className = 'mini-btn flow-edge-open-btn';
@@ -609,33 +662,75 @@ export class FlowGraphView {
             info.appendChild(row);
         }
 
-        // Group actions: clicking one moves the stage cursor there, where
-        // the scene inspector shows its full form (incl. setVar & co).
-        const node = this.graph.nodes.find(candidate => String(candidate.key) === String(key));
-        const group = node ? (this.getData()?.groups?.[node.index] ?? null) : null;
         if (group?.actions?.length) {
             const listLabel = document.createElement('span');
             listLabel.textContent = 'Действия группы:';
             info.appendChild(listLabel);
+
             group.actions.forEach((action, actionIndex) => {
+                const row = document.createElement('span');
+                row.className = 'flow-node-action-row';
+
                 const chip = document.createElement('button');
                 chip.type = 'button';
-                chip.className = 'stage-chip';
+                chip.className = 'stage-chip'
+                    + (actionIndex === effectiveIndex ? ' active' : '');
                 chip.textContent = `${actionIndex + 1}. ${action.name}`;
                 chip.title = action.name === 'if'
                     ? `если ${this.humanize(action.args[0])}`
                     : action.name;
-                chip.addEventListener('click', () => this.onSelectAction(key, actionIndex));
-                info.appendChild(chip);
+                chip.addEventListener('click', () => {
+                    this.onSelectAction(key, actionIndex);
+                    if (TRANSITION_ACTIONS.has(action.name)) {
+                        if (!this.selectEdgeBySourceAction(groupIndex, actionIndex))
+                            this.onStatusMessage('Переход для этого действия не найден в графе');
+                    } else {
+                        this.showNodeInfo(key, actionIndex);
+                    }
+                });
+
+                const delBtn = document.createElement('button');
+                delBtn.type = 'button';
+                delBtn.className = 'mini-btn flow-node-action-delete danger';
+                delBtn.textContent = '✕';
+                delBtn.title = `Удалить действие "${action.name}"`;
+                delBtn.addEventListener('click', () =>
+                    this.onDeleteAction(groupIndex, actionIndex));
+
+                row.append(chip, delBtn);
+                info.appendChild(row);
             });
+
+            const selected = effectiveIndex >= 0 ? group.actions[effectiveIndex] : null;
+            if (selected && TRANSITION_ACTIONS.has(selected.name)) {
+                const hintEl = document.createElement('span');
+                hintEl.className = 'flow-node-action-hint';
+                hintEl.textContent = 'Переход правится в инспекторе ребра (клик по действию открывает его).';
+                info.appendChild(hintEl);
+            } else if (selected) {
+                const formBox = document.createElement('span');
+                formBox.className = 'flow-node-action-form';
+                const formHead = document.createElement('span');
+                formHead.className = 'flow-info-label';
+                formHead.textContent = `Действие: ${selected.name}`;
+                const formInner = document.createElement('span');
+                formBox.append(formHead, formInner);
+                renderActionForm(formInner, {
+                    action: selected,
+                    descriptor: data.descriptor,
+                    ast: { groups: data.groups ?? [] },
+                    onChange: args => this.onApplyActionArgs(groupIndex, effectiveIndex, args),
+                });
+                info.appendChild(formBox);
+            }
         }
 
         const targetSelect = document.createElement('select');
         targetSelect.className = 'flow-target-select';
         targetSelect.title = 'Целевая группа нового перехода';
-        for (const node of this.graph.nodes) {
-            if (String(node.key) !== String(key))
-                targetSelect.appendChild(new Option(String(node.key), String(node.key)));
+        for (const candidate of this.graph.nodes) {
+            if (String(candidate.key) !== String(key))
+                targetSelect.appendChild(new Option(String(candidate.key), String(candidate.key)));
         }
         info.appendChild(targetSelect);
 
@@ -860,6 +955,10 @@ export class FlowGraphView {
             this.edgeByPort.clear();
             for (const span of this.labels) span.remove();
             this.labels = [];
+            // Rebuilds happen after every AST edit; reopen the node
+            // inspector afterwards so an action form being edited in it
+            // survives the sync instead of vanishing on first change.
+            const preserveNode = this._infoMode === 'node' ? this._openNodeInfo : null;
             this.selectEdge(null);
 
             const data = this.getData();
@@ -918,6 +1017,9 @@ export class FlowGraphView {
                 edge.dfOut = outId;
                 edge.port = port;
             }
+
+            if (preserveNode?.key)
+                this.showNodeInfo(preserveNode.key, preserveNode.actionIndex);
         } finally {
             this.syncing = false;
         }

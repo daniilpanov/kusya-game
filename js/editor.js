@@ -108,7 +108,7 @@ export class ScenesEditor {
             getData: () => this.currentFlowData(),
             onSelectGroup: key => this.selectGroupFromGraph(key),
             onOpenGroup: key => {
-                const index = this.ast?.groups.findIndex(group => String(group.key) === key);
+                const index = this.ast?.groups.findIndex(group => String(group.key) === String(key));
                 if (index === undefined || index === -1) return;
                 this.stageCursor = {
                     groupIndex: index,
@@ -125,13 +125,17 @@ export class ScenesEditor {
             onEditEdgeCondition: (edge, condition) => this.editEdgeCondition(edge, condition),
             onRetargetEdge: (edge, newTarget) => this.retargetEdge(edge, newTarget),
             onSelectAction: (key, actionIndex) => {
-                const index = this.ast?.groups.findIndex(group => String(group.key) === key);
+                const index = this.ast?.groups.findIndex(group => String(group.key) === String(key));
                 if (index === undefined || index === -1) return;
                 this.stageCursor = { groupIndex: index, actionIndex };
                 this.selectedGroupIdx = index;
                 this.stageView.render();
                 this.panelFlowView.setActiveGroup(key);
             },
+            onDeleteAction: (g, a) => this.deleteActionAt(g, a),
+            onApplyActionArgs: (g, a, args) => this.onApplyActionArgs(g, a, args),
+            onRenameGroup: i => this.renameGroup(i),
+            onDeleteGroup: i => this.deleteGroup(i),
             onStatusMessage: message => this.setStatus(message),
         });
     }
@@ -626,6 +630,8 @@ export class ScenesEditor {
         this.pushHistory();
         renameGroupKey(ast.groups[index], key.trim());
         this._stageRerender();
+        if (this.panelFlowView.visible)
+            this.panelFlowView.showNodeInfo(key.trim());
         this.setStatus(`Группа переименована в [${key.trim()}]`);
     }
 
@@ -957,6 +963,8 @@ export class ScenesEditor {
         if (!this.ast || !this.descriptor) return null;
         return {
             groups: this.ast.groups,
+            descriptor: this.descriptor,
+            cursor: this.stageCursor,
             sceneKeys: Object.keys(this.descriptor.scenes ?? {}),
             statNames: Object.fromEntries(
                 Object.entries(this.descriptor.stats ?? {})
@@ -982,7 +990,7 @@ export class ScenesEditor {
     }
 
     selectGroupFromGraph(key) {
-        const index = this.ast?.groups.findIndex(group => String(group.key) === key);
+        const index = this.ast?.groups.findIndex(group => String(group.key) === String(key));
         if (index === undefined || index === -1) return;
 
         // Graph node selection drives the stage: cursor follows the group
