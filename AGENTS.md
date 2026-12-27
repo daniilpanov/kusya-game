@@ -17,6 +17,7 @@ js/
 ├── action-specs.js — ACTION_SPECS: реестр экшнов для редактора (категории, типы полей)
 ├── editor.js       — ScenesEditor: UI редактора (палитра → группы → карточки экшнов)
 ├── editor-fields.js — конвертеры formValues ↔ args для типизированных карточек
+├── editor-stage.js — LiveStageView: живой режим сцены «🎬 Сцена» (сцена, таймлайн, драг, inline-правки)
 ├── editor-preview.js — createStagePreview: live-превью сцены 16:9 из настоящих шаблонов игры
 ├── editor-context.js — buildEditorContext: ресурсы игры (persons/backgrounds/templates) с URL для превью
 ├── person.js       — PersonController: спрайты персонажей
@@ -26,7 +27,11 @@ js/
     ├── act/act-serializer.js      — ActSerializer: AST → текст .act (round-trip к парсеру)
     ├── act/ast-editor.js          — чистые CRUD-хелперы над AST групп/экшнов
     ├── expressions/expressions.js — ExpressionsParser: парсер и вычисление выражений
-    ├── templater/templater.js     — HTML-шаблонизатор
+    ├── layout/anchor.js          — computeAnchorStyles: чистая математика якорей 0..1 (рантайм и превью)
+    ├── scene/stage-state.js      — редьюсер состояния сцены: applyActionToStage + buildStageSnapshot (фон/персонажи/оверлей + source-акции)
+    ├── scene/drag-binding.js     — чистая логика драга Live-сцены: snap к бортикам, pointerToAnchor, умная запись (update/insert-move)
+    ├── templater/template-renderer.js — TemplateRenderer: рендер шаблонов v2 по слотам data-slot (+ legacy fallback на Templater)
+    ├── templater/templater.js     — HTML-шаблонизатор (legacy data-bs-injection-*)
     ├── toml/toml.js               — вендорная либа (глобаль toml, классический скрипт)
     └── typer/typer.js             — печатающийся текст
 package.json         — {"type":"module"} + алиасы "#/*" для Node
@@ -57,7 +62,7 @@ import { ActParser } from '#/lib/act/act-parser.js';
 
 ## Исполнение сцен и ошибки
 
-Модель исполнения: группы — строго последовательно, ноды внутри группы — параллельно (`Promise.allSettled`).
+Модель исполнения: группы — строго последовательно, экшны внутри группы — тоже последовательно, в порядке записи (v2-семантика: префикс группы эквивалентен состоянию сцены, что использует Live-редактор). Упавший экшн не прерывает группу (см. ниже).
 
 Политика ошибок:
 - **Упавшая нода не мешает соседним**: исключение (sync или async) изолируется, репортится через `onActionError({ sceneKey, groupKey, action, error })` (дефолт — `console.error` с контекстом), группа завершается, игра продолжается.
@@ -122,11 +127,12 @@ const text = new ActSerializer({ groups }).serialize(); // или serialize(pars
 
 ```js
 action_setBackground([ bgKey ])
-action_showTitle([ title ])              // тайтл на 5 сек, затем gotoNext
+action_showTitle([ title ])              // оверлей-тайтл; переход дальше — кликом (без авто-gotoNext)
 action_showPhrase([ text ])              // делегирует showPhrasePerson с personSprite=null
-action_showPhrasePerson([ personSprite, pseudoName?, text, hideAllOther? ])
+action_showPhrasePerson([ personSprite, pseudoName?, text, hideAllOther? ])  // hideAllOther по умолчанию false; говорящий всегда становится виден
+action_hidePerson([ personSprite ])      // явное скрытие персонажа (без hideAll-магии)
 action_showChoice([ choiceKey, text, ...choices ])   // делегирует showChoicePerson
-action_showChoicePerson([ choiceKey, personSprite, text, ...choices ])
+action_showChoicePerson([ choiceKey, personSprite, text, ...choices ])  // trailing bool = hideAllOther, по умолчанию false
 action_if([ condition, target ])         // evaluate(condition) → if truthy, goto(target)
 action_goto([ groupKey ]) / action_gotoNext()
 action_gotoScene([ sceneKey ])           // переход к другой сцене по ключу
@@ -140,7 +146,9 @@ action_showPersonSprite([ personSprite, hideAllOther?, x?, y? ])
 action_end()                             // редирект на главную
 ```
 
-Все хендлеры получают плоский массив аргументов (деструктуризация). `_showDialog` и `_showChoices` — внутренние helpers для рендера UI.
+Все хендлеры получают плоский массив аргументов (деструктуризация). `_showDialog` и `_showChoices` — внутренние helpers для рендера UI. Тексты реплик/выбора/тайтла интерполируют `{выражение}` через `ExpressionsParser` (напр. `{bonus}`, `{stats.alive}`); варианты выбора не интерполируются (значение записалось бы в переменную).
+
+Явные примитивы вместо скрытых эффектов: `say/choice` сами никого не прячут (только обеспечивают видимость говорящего), скрытие — только через `hidePerson` или явный `hideAllOther=true`. Семантику сцены зеркалит чистый редьюсер `js/lib/scene/stage-state.js` (`applyActionToStage`/`buildStageSnapshot` с курсором и source-указателями оверлея/фона) — его использует Live-редактор.
 
 ---
 
@@ -175,7 +183,44 @@ const result = parser.evaluate(); // число, строка или boolean
 - **Палитра карточек** (`ACTION_SPECS`, 5 категорий): перетаскивание в группу (drop на панель = в конец, на карточку = перед ней) или клик; нативный HTML5 DnD без либ.
 - **Типизированные карточки**: поля рендерятся по спеке экшна (`editor-fields.js` конвертирует formValues ↔ args); селекты персонажей/фонов/статов/лейблов групп строятся из descriptor и текущего AST; у `showChoice*` — вариадик список вариантов; тумблер `⌗` переключает карточку в сырой режим.
 - **Превью сцены и контекст ресурсов**: `createStagePreview` (`editor-preview.js`) строит бокс 16:9 из настоящих шаблонов и стилей игры (per-game styles.css инжектится со скоупом под `.stage-preview`); ресурсы берутся из `buildEditorContext` (`editor-context.js`: persons/sprites/backgrounds/scenes/templates с URL). Геометрия спрайтов — `computeAnchorStyles` из `js/lib/layout/anchor.js`, одна математика для игры и превью.
-- **Тестовый прогон в разных разрешениях**: `viewport.html?game=game_1_demo&w=1280&h=720` — iframe ровно w×h c letterbox-масштабом (честные `innerWidth`/media/matchMedia); автотесты геометрии — матрица разрешений в `js/lib/layout/anchor.test.js`.
+
+
+### Live-режим сцены (`js/editor-stage.js`, кнопка «🎬 Сцена»)
+
+Второй режим редактора (рядом с «☰ Карточки»): сцена 16:9 из настоящих шаблонов игры, таймлайн групп/экшнов (курсор = выбранный экшн), инспектор справа. Состояние сцены на курсоре даёт чистый редьюсер `lib/scene/stage-state.js` (`buildStageSnapshot(groups, cursor)` — префикс AST в порядке записи, те же source-указатели `overlaySource`/`backgroundSource`).
+
+- **Драг персонажей мышью**: захват спрайта (не фона), снап к бортикам/центру (`x∈{0,.2,.5,.8,1}`, `y∈{0,.5,1}`, направляющие), запись на `pointerup`. Куда пишется — решает `resolveDragDestination` (`lib/scene/drag-binding.js`): правит позиционирующий экшн под курсором, иначе ближайший до курсора, иначе вставляет `movePersonSprite` перед курсорным экшном. Персонажа с палитры можно перетащить на сцену (создастся `showPersonSprite` в точке дропа) или кликнуть (появится в центре). Фон меняется палитрой миниатюр (правит source-`setBackground` или вставляет в начало группы).
+- **Inline-правки в оверлее**: клик по тексту диалога/автору/тайтлу/вопросу/варианту на сцене открывает редактор прямо поверх блока; коммит — blur/Enter (Ctrl+Enter в textarea), Esc — отмена; запись в AST — через те же spec-конвертеры, что карточки.
+- **Инспектор**: выбранный персонаж — спрайт, числовые X/Y, пресеты «слева/центр/справа», «Скрыть персонажа» (вставляет `hidePerson` после курсора); стрелки с клавиатуры не используются, undo/redo — Ctrl+Z/Ctrl+Y (стек снимков AST).
+- Масштаб: сцена рендерится в дизайн-координатах 1280×720 и CSS-transform'ом вписывается в контейнер (`ResizeObserver`); геометрия спрайтов — тот же `anchor.js`.
+
+### Шаблоны игр v2 (`TemplateRenderer`)
+
+HTML-шаблоны диалогов/выборов/тайтла — контракт v2 на нативных `<template>`:
+
+```html
+<template data-template="dialog">
+  <div class="dialog">
+    <span data-slot="author"></span>
+    <span data-slot="text"></span>
+  </div>
+</template>
+<template data-template="choices">
+  <div>
+    <span data-slot="author"></span><span data-slot="text"></span>
+    <div data-slot="items"><button data-item-template><span data-slot="value"></span></button></div>
+  </div>
+</template>
+```
+
+- Обязательные слоты: dialog — `text`; choices — `items` (плюс опц. `author`/`text`); sceneTitle — `title`. Отсутствие слота = понятная ошибка загрузки. Классы внутри — свободные (префикс `ng--` — конвенция демо).
+- `TemplateRenderer` (`js/lib/templater/template-renderer.js`) один для игры и редактора: свежий клон на каждый рендер, текст через `textContent` (`data-html` на слоте — явный opt-in для HTML), тайпер — опция рендера только в игре. Варианты выбора клонируются из `[data-item-template]`, получают `dataset.choiceVariant/choiceId`.
+- Старые шаблоны с `data-bs-injection-*` продолжают работать (legacy fallback в рендерере; превью редактора заполняет их вручную).
+- Стили шаблонов должны быть относительны контейнеру (`%`, `cqh`), а не вьюпорту (`100dvw` ломает масштабированное превью редактора).
+
+### Тестовый прогон в разных разрешениях
+
+`viewport.html?game=game_1_demo&w=1280&h=720` — iframe ровно w×h c letterbox-масштабом: внутри честные `window.innerWidth`, media-queries и matchMedia. Пресеты в тулбаре. Автотесты геометрии — матрица разрешений в `js/lib/layout/anchor.test.js`.
 - Правка: CRUD и reorder групп/экшнов через чистые хелперы `lib/act/ast-editor.js`.
 - Валидация: имя экшна сверяется со списком `getKnownActionNames()` (экспорт `actions.js`); тест гарантирует равенство множеств `ACTION_SPECS` ↔ хендлеры; ключи групп проверяются на уникальность; ошибки аргументов показываются инлайн в карточке.
 - Сохранение: «Скачать .act» (Blob-download `<имя сцены>.ru.act`) или «Сохранить на сервер» (`POST /api/games/{id}/scenes/{file}`); перед обоими — контрольный round-trip `parse(serialize(ast))` должен дать идентичный AST.
@@ -194,6 +239,8 @@ node js/action-specs.test.js                # реестр экшнов + кон
 node js/lib/layout/anchor.test.js           # математика якорей, матрица разрешений
 node js/editor-context.test.js              # контекст ресурсов редактора
 node js/lib/expressions/expressions.test.js # Expressions
+node js/lib/scene/stage-state.test.js       # редьюсер состояния сцены + source-трекинг
+node js/lib/scene/drag-binding.test.js      # снап, pointer→anchor, умная запись драга
 node js/tests/integration.test.js           # интеграционные
 node js/tests/runtime-errors.test.js        # изоляция упавших нод, guards
 ```

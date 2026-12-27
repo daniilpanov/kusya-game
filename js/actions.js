@@ -18,6 +18,22 @@ const resolvePerson = (persons, personSprite) => {
     return [person, spriteId];
 };
 
+// Replace {expression} placeholders in displayed text with evaluated values.
+// Unknown/erroring/nullish expressions keep their original "{...}" match.
+const interpolateText = (text, expressionsParser) => {
+    if (typeof text !== "string" || !expressionsParser?.evaluate)
+        return text;
+
+    return text.replace(/\{([^{}]+)\}/g, (match, expr) => {
+        try {
+            const value = expressionsParser.evaluate(expr.trim());
+            return value === null || value === undefined ? match : String(value);
+        } catch {
+            return match;
+        }
+    });
+};
+
 // Action names available to scenes ("action_" prefix and internal _helpers stripped);
 // used by the scene editor for validation
 export const getKnownActionNames = () => Object.keys(createHandlersMap())
@@ -97,13 +113,35 @@ export const createHandlersMap = () => ({
     },
     _showDialog({ text, author }) {
         this.templateWrappers.choices?.classList.remove("active");
+        this.templateWrappers.sceneTitle?.classList.add("inactive");
         this.templateWrappers.dialog?.classList.add("active");
-        this.templates.dialog?.render({ text, author });
+
+        const interpolated = interpolateText(text, this.expressionsParser);
+
+        if (this.templates.dialog?.isV2) {
+            const w = this.templateWrappers.dialog;
+            if (w) {
+                w.innerHTML = '';
+                w.appendChild(this.templates.dialog.render({ text: interpolated, author }));
+            }
+        } else {
+            this.templates.dialog?.render({ text: interpolated, author });
+        }
     },
     _showChoices({ choiceKey, text, author, choices }) {
         this.needClickButton = true;
         this.templateWrappers.choices?.classList.add("active");
+        this.templateWrappers.sceneTitle?.classList.add("inactive");
         this.templateWrappers.dialog?.classList.remove("active");
+
+        if (this.templates.choices?.isV2) {
+            const w = this.templateWrappers.choices;
+            if (w) {
+                w.innerHTML = '';
+                w.appendChild(this.templates.choices.render({ author, text: interpolateText(text, this.expressionsParser), choiceKey, choices }));
+            }
+            return;
+        }
 
         const choicesList = choices.map(variant => ({
             "event-choice-id": choiceKey,
@@ -111,13 +149,13 @@ export const createHandlersMap = () => ({
             "content": variant,
         }));
 
-        this.templates.choices?.render({ author, text, choicesList });
+        this.templates.choices?.render({ author, text: interpolateText(text, this.expressionsParser), choicesList });
     },
     action_showChoice([ choiceKey, text, ...choices ]) {
         this.handlersMap.action_showChoicePerson([ choiceKey, null, text, ...choices ]);
     },
     action_showChoicePerson([ choiceKey, personSprite, text, ...choices ]) {
-        let hideAllOther = true;
+        let hideAllOther = false;
 
         if (choices.length > 0 && (choices[choices.length - 1] === true || choices[choices.length - 1] === false)) {
             hideAllOther = choices.pop();
@@ -131,28 +169,30 @@ export const createHandlersMap = () => ({
     action_showPhrase([ text ]) {
         this.handlersMap.action_showPhrasePerson([ null, null, text ]);
     },
-    action_showPhrasePerson([ personSprite, pseudoName = null, text, hideAllOther = true ]) {
+    action_showPhrasePerson([ personSprite, pseudoName = null, text, hideAllOther = false ]) {
         const personObj = this.handlersMap.action_showPersonSprite([personSprite, hideAllOther]);
         const author = pseudoName ?? personObj?.name ?? "...";
 
         this.handlersMap._showDialog({ text, author });
     },
+    action_hidePerson([ personSprite ]) {
+        const [person] = resolvePerson(this.persons, String(personSprite));
+        person.hide();
+    },
     action_showTitle([ title ]) {
-        return new Promise(r => {
-            this.templateWrappers.sceneTitle?.classList.remove("inactive");
-            this.templates.sceneTitle?.render({ title });
+        this.templateWrappers.sceneTitle?.classList.remove("inactive");
 
-            this.activeTitleTimeoutId = setTimeout(() => {
-                if (!this.activeTitleTimeoutId)
-                    return;
+        const interpolated = interpolateText(title, this.expressionsParser);
 
-                this.templateWrappers.sceneTitle?.classList.add("inactive");
-                this.activeTitleTimeoutId = undefined;
-
-                const res = this.handlersMap.action_gotoNext();
-                return res instanceof Promise ? res.then(r) : r(res);
-            }, 5000);
-        });
+        if (this.templates.sceneTitle?.isV2) {
+            const w = this.templateWrappers.sceneTitle;
+            if (w) {
+                w.innerHTML = '';
+                w.appendChild(this.templates.sceneTitle.render({ title: interpolated }));
+            }
+        } else {
+            this.templates.sceneTitle?.render({ title: interpolated });
+        }
     },
     action_gotoNextScene() {
         this.templateWrappers.dialog?.classList.remove("active");
