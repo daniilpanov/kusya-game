@@ -70,6 +70,7 @@ export class LiveStageView {
         this._cursor = { groupIndex: 0, actionIndex: -1 };
         this.selectedPersonId = null;
         this._inlineEdit = null;
+        this._suppressNextRootClick = false;
         this._renderSeq = 0;
 
         this._onRootPointerDown = event => this._handleSpritePointerDown(event);
@@ -380,8 +381,21 @@ export class LiveStageView {
         }
     }
 
+    _spriteAtPoint(clientX, clientY) {
+        for (const el of this._preview?.root?.querySelectorAll('.live-sprite') ?? []) {
+            const rect = el.getBoundingClientRect();
+            if (clientX >= rect.left && clientX <= rect.right
+                && clientY >= rect.top && clientY <= rect.bottom)
+                return el;
+        }
+        return null;
+    }
+
     _handleSpriteContextMenu(event) {
-        const spriteEl = event.target.closest?.('.live-sprite');
+        const spriteEl = event.target.closest?.('.live-sprite')
+            ?? (event.target.closest?.('.scene-title')
+                ? this._spriteAtPoint(event.clientX, event.clientY)
+                : null);
         if (!spriteEl)
             return;
         const personId = spriteEl.dataset.personId;
@@ -395,7 +409,16 @@ export class LiveStageView {
 
 
     _handleSpritePointerDown(event) {
-        const spriteEl = event.target.closest?.('.live-sprite');
+        this._suppressNextRootClick = false;
+        // The scene-title overlay covers the whole stage; its text slot
+        // must stay clickable for inline editing, so a grab that lands
+        // on the overlay text falls back to the sprite whose box is
+        // under the pointer. A plain click (no move) still edits text:
+        // the click after a real drag is suppressed below.
+        const viaTitleOverlay = !event.target.closest?.('.live-sprite')
+            && !!event.target.closest?.('.scene-title');
+        const spriteEl = event.target.closest?.('.live-sprite')
+            ?? (viaTitleOverlay ? this._spriteAtPoint(event.clientX, event.clientY) : null);
         if (!spriteEl)
             return;
         const personId = spriteEl.dataset.personId;
@@ -486,6 +509,8 @@ export class LiveStageView {
             cleanup();
             hideGuides();
             spriteEl.classList.remove('drag-out');
+            if (moved && viaTitleOverlay)
+                this._suppressNextRootClick = true;
             if (moved && outside)
                 this.onRemovePerson(personId);
             else if (moved)
@@ -499,6 +524,10 @@ export class LiveStageView {
 
 
     _handleRootClick(event) {
+        if (this._suppressNextRootClick) {
+            this._suppressNextRootClick = false;
+            return;
+        }
         const el = event.target.closest?.('[data-live-edit]');
         if (!el || !this._snapshot?.overlaySource)
             return;
