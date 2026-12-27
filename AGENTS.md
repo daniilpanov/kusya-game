@@ -32,6 +32,7 @@ js/
     ├── flow/flow-layout.js       — layoutGraph: раскладка узлов графа (ряды × колонки)
     ├── drawflow/drawflow.js      — вендорная либа Drawflow (ES-модуль, MIT; стили css/vendor-drawflow.css)
     ├── layout/anchor.js          — computeAnchorStyles: чистая математика якорей 0..1 (непрерывная нормализованная позиция спрайта; рантайм и превью)
+    ├── save/progress-save.js     — чекпоинты прогресса игры в localStorage (валидация формы, best-effort)
     ├── scene/stage-state.js      — редьюсер состояния сцены: applyActionToStage + buildStageSnapshot (фон/персонажи/оверлей + source-акции)
     ├── scene/drag-binding.js     — чистая логика драга Live-сцены: snap к бортикам, pointerToAnchor, умная запись (update/insert-move)
     ├── templater/template-renderer.js — TemplateRenderer: рендер шаблонов v2 по слотам data-slot (+ legacy fallback на Templater)
@@ -67,6 +68,8 @@ import { ActParser } from '#/lib/act/act-parser.js';
 ## Исполнение сцен и ошибки
 
 Модель исполнения: группы — строго последовательно, экшны внутри группы — тоже последовательно, в порядке записи (v2-семантика: префикс группы эквивалентен состоянию сцены, что использует Live-редактор). Упавший экшн не прерывает группу (см. ниже).
+
+Сохранение прогресса: чекпоинт в localStorage пишется в начале каждой группы (сцена, индекс группы, переменные, статы, фон, видимые персонажи с позициями — `lib/save/progress-save.js`); при загрузке игры чекпоинт восстанавливается (курсор ставится перед сохранённой группой, группа переисполняется из сохранённого состояния, эффекты не применяются дважды). `end()` и «Начать заново» в паузе чекпоинт очищают; на главной карточка с чекпоинтом предлагает «Продолжить». Куки не используются: прогресс не уходит по сети и ограничен только квотой storage.
 
 Политика ошибок:
 - **Упавшая нода не мешает соседним**: исключение (sync или async) изолируется, репортится через `onActionError({ sceneKey, groupKey, action, error })` (дефолт — `console.error` с контекстом), группа завершается, игра продолжается.
@@ -253,6 +256,7 @@ node js/lib/expressions/humanize.test.js    # человекочитаемые �
 node js/lib/scene/stage-state.test.js       # редьюсер состояния сцены + source-трекинг
 node js/lib/scene/drag-binding.test.js      # снап, pointer→anchor, умная запись драга
 node js/tests/integration.test.js           # интеграционные
+node js/lib/save/progress-save.test.js      # чекпоинты прогресса (localStorage)
 node js/tests/runtime-errors.test.js        # изоляция упавших нод, guards
 ```
 
