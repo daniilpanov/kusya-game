@@ -1,9 +1,11 @@
 // Pure sprite anchor math shared by the game runtime and editor previews.
 // Coordinates are normalized anchors: x 0=left edge, 1=right edge, 0.5=center;
-// y 0=bottom edge, 1=top edge, 0.5=middle. The sprite element is pinned to the
-// opposite side of its anchor (anchor 0.2 → left offset, anchor 0.8 → right offset).
-
-const CENTER_EPSILON = 0.01;
+// y 0=bottom edge, 1=top edge, 0.5=middle. The sprite box is placed by
+// normalized position: anchor 0 puts the sprite flush with that edge
+// (left/bottom), anchor 1 flush with the opposite edge, 0.5 centers it.
+// The position is linear in the anchor, so crossing the center moves the
+// sprite smoothly instead of flipping which edge is pinned (the old
+// left/right pinning jumped by the full sprite size at x=0.5).
 
 const clamp01 = value => {
     const n = Number(value);
@@ -18,29 +20,14 @@ export function computeAnchorStyles(x, y, viewport) {
     if (vx === null || vy === null)
         return null;
 
-    const styles = {};
-
-    if (Math.abs(vx - 0.5) < CENTER_EPSILON) {
-        styles.left = '0px';
-        styles.right = '0px';
-    } else if (vx < 0.5) {
-        styles.left = `${viewport.width * vx}px`;
-        styles.right = '';
-    } else {
-        styles.left = '';
-        styles.right = `${viewport.width * (1 - vx)}px`;
-    }
-
-    if (Math.abs(vy - 0.5) < CENTER_EPSILON) {
-        styles.top = '0px';
-        styles.bottom = '0px';
-    } else if (vy < 0.5) {
-        styles.top = '';
-        styles.bottom = `${viewport.height * vy}px`;
-    } else {
-        styles.bottom = '';
-        styles.top = `${viewport.height * (1 - vy)}px`;
-    }
-
-    return styles;
+    return {
+        // left/top give the anchor point; the translate (percentages of the
+        // sprite's own size) shifts the box so the anchor interpolates
+        // between flush-left (x=0) and flush-right (x=1) placement.
+        left: `${viewport.width * vx}px`,
+        right: '',
+        top: `${viewport.height * (1 - vy)}px`,
+        bottom: '',
+        transform: `translate(${-vx * 100}%, ${-(1 - vy) * 100}%)`,
+    };
 }
