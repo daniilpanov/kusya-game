@@ -1,7 +1,13 @@
 .game-container {
+    /* Fixed to the dynamic viewport: on mobile browsers 100vh measures
+       the area behind the URL bar, so a relative 100vh container sticks
+       out below the visible screen and the page scrolls. The scene must
+       always fit the visible screen exactly. */
+    position: fixed;
+    inset: 0;
     width: 100vw;
     height: 100vh;
-    position: relative;
+    height: 100dvh;
     overflow: hidden;
 }
 
