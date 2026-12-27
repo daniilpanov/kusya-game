@@ -86,6 +86,11 @@ echo "Running js/lib/save/progress-save.test.js..."
 node js/lib/save/progress-save.test.js
 echo -e "${GREEN}✓ Progress-save tests passed!${NC}"
 
+echo -e "${YELLOW}Running mobile layout tests...${NC}"
+echo "Running js/tests/mobile-layout.test.js..."
+node js/tests/mobile-layout.test.js
+echo -e "${GREEN}✓ Mobile layout tests passed!${NC}"
+
 echo -e "${YELLOW}Running integration tests...${NC}"
 echo "Running js/tests/integration.test.js..."
 node js/tests/integration.test.js
