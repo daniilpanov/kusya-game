@@ -23,6 +23,20 @@ Multipart uploads need a large-file server: start it as
 `php -d upload_max_filesize=32M -d post_max_size=32M -S localhost:8080 router.php`
 (from the repo root) or use Docker.
 
+## Reporting bugs and defects
+
+When the user reports a bug or defect — in the platform or in a game —
+file it as a GitHub issue right away, do not just discuss or fix it in
+chat: one issue per defect, created directly with `gh issue create`
+from the repo root (check `gh issue list --search` first to avoid
+duplicates). The issue is written in Russian and task-only: short title
+with the essence, body with what is broken, the expected behaviour and
+reproduction steps when known — no code, no implementation plans, no
+testing details. Name the issue number in your reply; when the fix
+lands, reference it from the commit/PR (`Closes #N`). If `gh` is not
+authenticated or unavailable, say so and hand the user a ready-made
+title/body instead of silently skipping the report.
+
 ## API cheatsheet
 
 All responses are JSON `{success, ...}` or `{success:false, error|errors:[...]}`.
