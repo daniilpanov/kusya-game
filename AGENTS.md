@@ -31,7 +31,7 @@ js/
     ├── flow/flow-graph.js        — buildFlowGraph: AST → {nodes, edges}; resolveEdgeAction
     ├── flow/flow-layout.js       — layoutGraph: раскладка узлов графа (ряды × колонки)
     ├── drawflow/drawflow.js      — вендорная либа Drawflow (ES-модуль, MIT; стили css/vendor-drawflow.css)
-    ├── layout/anchor.js          — computeAnchorStyles: чистая математика якорей 0..1 (рантайм и превью)
+    ├── layout/anchor.js          — computeAnchorStyles: чистая математика якорей 0..1 (непрерывная нормализованная позиция спрайта; рантайм и превью)
     ├── scene/stage-state.js      — редьюсер состояния сцены: applyActionToStage + buildStageSnapshot (фон/персонажи/оверлей + source-акции)
     ├── scene/drag-binding.js     — чистая логика драга Live-сцены: snap к бортикам, pointerToAnchor, умная запись (update/insert-move)
     ├── templater/template-renderer.js — TemplateRenderer: рендер шаблонов v2 по слотам data-slot (+ legacy fallback на Templater)
