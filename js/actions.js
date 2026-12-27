@@ -83,8 +83,12 @@ export const createHandlersMap = () => ({
     },
     action_movePersonSprite([ personSprite, x, y ]) {
         const [vx, vy] = validateCoordinates(x, y);
-        const [person] = resolvePerson(this.persons, personSprite);
+        const [person, spriteId] = resolvePerson(this.persons, personSprite);
         person.setAnchorPosition(vx, vy);
+        // Moving a never-shown person brings them on stage; a person
+        // hidden earlier (currentSprite set) stays hidden.
+        if (person.currentSprite === undefined)
+            person.show(spriteId);
     },
     action_showPersonSprite([ personSprite, hideAllOther = false, x = undefined, y = undefined ]) {
         if (!personSprite) {

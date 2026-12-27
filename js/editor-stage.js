@@ -935,16 +935,20 @@ export class LiveStageView {
                 });
             } else if (TRANSITION_ACTIONS.has(cursorAction.name)) {
                 hint('Переход редактируется в графе переходов.');
-                const openBtn = document.createElement('button');
-                openBtn.type = 'button';
-                openBtn.className = 'mini-btn';
-                openBtn.textContent = 'Открыть в графе';
-                openBtn.addEventListener('click', () =>
-                    this.onOpenGraphEdge(dataNow.cursor.groupIndex, dataNow.cursor.actionIndex));
-                box.appendChild(openBtn);
             } else {
                 hint('Редактируется прямо на сцене: текст — кликом по оверлею, персонаж — перетаскиванием.');
             }
+
+            const openGraphBtn = document.createElement('button');
+            openGraphBtn.type = 'button';
+            openGraphBtn.className = 'mini-btn stage-open-graph-btn';
+            openGraphBtn.textContent = 'Открыть в графе';
+            openGraphBtn.title = TRANSITION_ACTIONS.has(cursorAction.name)
+                ? 'Открыть этот переход в графе переходов'
+                : 'Открыть группу этого действия в графе переходов';
+            openGraphBtn.addEventListener('click', () =>
+                this.onOpenGraphEdge(dataNow.cursor.groupIndex, dataNow.cursor.actionIndex));
+            box.appendChild(openGraphBtn);
 
             const deleteActionBtn = document.createElement('button');
             deleteActionBtn.type = 'button';

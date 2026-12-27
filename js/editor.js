@@ -133,6 +133,7 @@ export class ScenesEditor {
                 this.panelFlowView.setActiveGroup(key);
             },
             onDeleteAction: (g, a) => this.deleteActionAt(g, a),
+            onInsertAction: (g, name) => this.insertActionInGroup(g, name),
             onApplyActionArgs: (g, a, args) => this.onApplyActionArgs(g, a, args),
             onRenameGroup: i => this.renameGroup(i),
             onDeleteGroup: i => this.deleteGroup(i),
@@ -741,9 +742,13 @@ export class ScenesEditor {
         if (this.$stageGraphPanel.classList.contains('hidden'))
             this.toggleStageGraph(true);
         requestAnimationFrame(() => {
-            this.panelFlowView.fitToKey(this.ast?.groups[groupIndex]?.key);
-            if (!this.panelFlowView.selectEdgeBySourceAction(groupIndex, actionIndex))
-                this.setStatus('Переход для этого действия не найден в графе', 'error');
+            const key = this.ast?.groups[groupIndex]?.key;
+            this.panelFlowView.fitToKey(key);
+            // Transitions open their edge inspector; any other action
+            // opens its group node with the action selected.
+            if (!this.panelFlowView.selectEdgeBySourceAction(groupIndex, actionIndex)
+                && key !== undefined)
+                this.panelFlowView.showNodeInfo(key, actionIndex);
         });
     }
 
@@ -878,6 +883,23 @@ export class ScenesEditor {
     // person's placement actions in the cursor group up to the cursor,
     // and if the person still shows up from an earlier group, insert
     // hidePerson in one click instead of making the user add it by hand.
+    // Append an action to a group from the graph node inspector and
+    // select it, so its form opens there right away. Returns its index.
+    insertActionInGroup(groupIndex, name) {
+        const group = this.ast?.groups[groupIndex];
+        if (!group || !describeAction(name))
+            return -1;
+
+        this.pushHistory();
+        insertAction(group, group.actions.length, createAction(name));
+        const actionIndex = group.actions.length - 1;
+        this.stageCursor = { groupIndex, actionIndex };
+        this.selectedGroupIdx = groupIndex;
+        this._stageRerender();
+        this.setStatus(`В группу [${group.key}] добавлено действие: ${describeAction(name)?.title ?? name}`);
+        return actionIndex;
+    }
+
     removePersonFromScene(personId) {
         if (!this.ast)
             return;

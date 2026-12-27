@@ -5,6 +5,7 @@ import { ExpressionsParser } from '#/lib/expressions/expressions.js';
 import { humanizeCondition } from '#/lib/expressions/humanize.js';
 import { parseConstructorCondition, buildCondition, COMPARISON_OPS } from '#/lib/expressions/condition-builder.js';
 import { renderActionForm } from '#/editor-action-form.js';
+import { describeAction, paletteByCategory, ACTION_CATEGORIES } from '#/action-specs.js';
 
 const TRANSITION_ACTIONS = new Set(['goto', 'if', 'gotoScene', 'gotoNextScene']);
 
@@ -37,6 +38,7 @@ export class FlowGraphView {
         onRetargetEdge = () => {},
         onSelectAction = () => {},
         onDeleteAction = () => {},
+        onInsertAction = () => -1,
         onApplyActionArgs = () => {},
         onRenameGroup = () => {},
         onDeleteGroup = () => {},
@@ -54,6 +56,7 @@ export class FlowGraphView {
         this.onRetargetEdge = onRetargetEdge;
         this.onSelectAction = onSelectAction;
         this.onDeleteAction = onDeleteAction;
+        this.onInsertAction = onInsertAction;
         this.onApplyActionArgs = onApplyActionArgs;
         this.onRenameGroup = onRenameGroup;
         this.onDeleteGroup = onDeleteGroup;
@@ -589,10 +592,15 @@ export class FlowGraphView {
         });
     }
 
-    // Node inspector: outgoing transitions (click opens the edge
-    // inspector), group actions (click selects the action and shows its
-    // form right here; transitions open the edge inspector instead),
-    // per-action delete, and group rename/delete.
+    // Node inspector, split into explicit sections:
+    // - «Название»: group key, rename/delete group
+    // - «Действия»: action list (click selects and shows the form here,
+    //   transitions open the edge inspector), per-action delete, and
+    //   adding a new action to the group
+    // - «Автоматический переход»: the implicit fall-through to the next
+    //   group as a link opening that group in the graph, plus explicit
+    //   transitions and creation of new ones (target group select +
+    //   «+ goto» / «+ if…» buttons)
     showNodeInfo(key, selectedActionIndex = -1) {
         if (this.pendingEdge)
             return;
@@ -620,10 +628,23 @@ export class FlowGraphView {
         info.innerHTML = '';
         this.selectedEdge = null;
 
+        const makeSection = title => {
+            const section = document.createElement('span');
+            section.className = 'flow-node-section';
+            const heading = document.createElement('span');
+            heading.className = 'flow-node-section-title';
+            heading.textContent = title;
+            section.appendChild(heading);
+            info.appendChild(section);
+            return section;
+        };
+
+        // --- Название ---
+        const nameSection = makeSection('Название');
         const head = document.createElement('span');
         head.className = 'flow-info-label';
         head.textContent = `Группа [${key}]`;
-        info.appendChild(head);
+        nameSection.appendChild(head);
 
         const renameBtn = document.createElement('button');
         renameBtn.type = 'button';
@@ -637,36 +658,11 @@ export class FlowGraphView {
         deleteGroupBtn.textContent = 'Удалить группу';
         deleteGroupBtn.title = 'Удалить группу со всеми действиями';
         deleteGroupBtn.addEventListener('click', () => this.onDeleteGroup(groupIndex));
-        info.append(renameBtn, deleteGroupBtn);
+        nameSection.append(renameBtn, deleteGroupBtn);
 
-        const outgoing = this.graph.edges.filter(edge =>
-            String(this.groupKeyOfIndex(edge.from)) === String(key)
-            && edge.kind !== EDGE_KINDS.IMPLICIT);
-
-        for (const edge of outgoing) {
-            const row = document.createElement('span');
-            row.className = 'flow-node-edge-row';
-
-            // Single edit path for transitions: the caption is a button
-            // opening the edge inspector (condition, target, delete there).
-            const caption = document.createElement('button');
-            caption.type = 'button';
-            caption.className = 'mini-btn flow-edge-open-btn';
-            const edgeTarget = edge.targetKey ?? edge.sceneKey ?? edge.to ?? '';
-            caption.textContent = edge.kind === EDGE_KINDS.IF
-                ? `если ${this.humanize(edge.label)} → [${edgeTarget}]`
-                : `${KIND_TITLES[edge.kind] ?? edge.kind} → [${edgeTarget}]`;
-            caption.title = 'Открыть переход';
-            caption.addEventListener('click', () => this.selectEdge(edge));
-            row.appendChild(caption);
-            info.appendChild(row);
-        }
-
+        // --- Действия ---
+        const actionsSection = makeSection('Действия');
         if (group?.actions?.length) {
-            const listLabel = document.createElement('span');
-            listLabel.textContent = 'Действия группы:';
-            info.appendChild(listLabel);
-
             group.actions.forEach((action, actionIndex) => {
                 const row = document.createElement('span');
                 row.className = 'flow-node-action-row';
@@ -698,7 +694,7 @@ export class FlowGraphView {
                     this.onDeleteAction(groupIndex, actionIndex));
 
                 row.append(chip, delBtn);
-                info.appendChild(row);
+                actionsSection.appendChild(row);
             });
 
             const selected = effectiveIndex >= 0 ? group.actions[effectiveIndex] : null;
@@ -706,7 +702,7 @@ export class FlowGraphView {
                 const hintEl = document.createElement('span');
                 hintEl.className = 'flow-node-action-hint';
                 hintEl.textContent = 'Переход правится в инспекторе ребра (клик по действию открывает его).';
-                info.appendChild(hintEl);
+                actionsSection.appendChild(hintEl);
             } else if (selected) {
                 const formBox = document.createElement('span');
                 formBox.className = 'flow-node-action-form';
@@ -721,10 +717,118 @@ export class FlowGraphView {
                     ast: { groups: data.groups ?? [] },
                     onChange: args => this.onApplyActionArgs(groupIndex, effectiveIndex, args),
                 });
-                info.appendChild(formBox);
+                actionsSection.appendChild(formBox);
             }
+        } else {
+            const emptyHint = document.createElement('span');
+            emptyHint.className = 'flow-node-action-hint';
+            emptyHint.textContent = 'В группе пока нет действий';
+            actionsSection.appendChild(emptyHint);
         }
 
+        // Add a new action to this group (appended at the end, then
+        // selected so its form opens right away).
+        const addRow = document.createElement('span');
+        addRow.className = 'flow-node-add-action-row';
+        const addSelect = document.createElement('select');
+        addSelect.className = 'flow-node-add-action-select';
+        addSelect.title = 'Действие для добавления в группу';
+        const byCategory = paletteByCategory();
+        for (const category of ACTION_CATEGORIES) {
+            const names = byCategory[category] ?? [];
+            if (!names.length)
+                continue;
+            const optgroup = document.createElement('optgroup');
+            optgroup.label = category;
+            for (const name of names)
+                optgroup.appendChild(new Option(describeAction(name)?.title ?? name, name));
+            addSelect.appendChild(optgroup);
+        }
+        const addBtn = document.createElement('button');
+        addBtn.type = 'button';
+        addBtn.className = 'mini-btn';
+        addBtn.textContent = '+ Действие';
+        addBtn.title = 'Добавить действие в конец группы';
+        addBtn.addEventListener('click', () => {
+            if (!addSelect.value)
+                return;
+            const insertedIndex = this.onInsertAction(groupIndex, addSelect.value);
+            if (typeof insertedIndex === 'number' && insertedIndex >= 0)
+                this.showNodeInfo(key, insertedIndex);
+        });
+        const addLabel = document.createElement('span');
+        addLabel.textContent = 'Добавить в группу:';
+        addRow.append(addLabel, addSelect, addBtn);
+        actionsSection.appendChild(addRow);
+
+        // --- Автоматический переход ---
+        const transitionSection = makeSection('Автоматический переход');
+        const implicit = this.graph.edges.find(edge =>
+            edge.from === groupIndex && edge.kind === EDGE_KINDS.IMPLICIT);
+        if (implicit) {
+            const nextKey = String(implicit.to);
+            const openBtn = document.createElement('button');
+            openBtn.type = 'button';
+            openBtn.className = 'mini-btn flow-implicit-open-btn';
+            openBtn.textContent = `Следующая группа: [${nextKey}]`;
+            openBtn.title = 'Открыть следующую группу в графе';
+            openBtn.addEventListener('click', () => {
+                this.onSelectGroup(nextKey);
+                this.showNodeInfo(nextKey);
+                this.fitToKey(nextKey);
+            });
+            const autoLabel = document.createElement('span');
+            autoLabel.textContent = 'Без явного перехода выполнение само идёт в:';
+            transitionSection.append(autoLabel, openBtn);
+        } else {
+            const noAuto = document.createElement('span');
+            noAuto.className = 'flow-node-action-hint';
+            noAuto.textContent = groupIndex >= this.graph.nodes.length - 1
+                ? 'Нет: это последняя группа сцены'
+                : 'Нет: группа завершается явным переходом или end()';
+            transitionSection.appendChild(noAuto);
+        }
+
+        const explicitLabel = document.createElement('span');
+        explicitLabel.className = 'flow-node-subsection-label';
+        explicitLabel.textContent = 'Явные переходы:';
+        transitionSection.appendChild(explicitLabel);
+
+        const outgoing = this.graph.edges.filter(edge =>
+            String(this.groupKeyOfIndex(edge.from)) === String(key)
+            && edge.kind !== EDGE_KINDS.IMPLICIT);
+
+        if (!outgoing.length) {
+            const noExplicit = document.createElement('span');
+            noExplicit.className = 'flow-node-action-hint';
+            noExplicit.textContent = 'нет';
+            transitionSection.appendChild(noExplicit);
+        }
+        for (const edge of outgoing) {
+            const row = document.createElement('span');
+            row.className = 'flow-node-edge-row';
+
+            // Single edit path for transitions: the caption is a button
+            // opening the edge inspector (condition, target, delete there).
+            const caption = document.createElement('button');
+            caption.type = 'button';
+            caption.className = 'mini-btn flow-edge-open-btn';
+            const edgeTarget = edge.targetKey ?? edge.sceneKey ?? edge.to ?? '';
+            caption.textContent = edge.kind === EDGE_KINDS.IF
+                ? `если ${this.humanize(edge.label)} → [${edgeTarget}]`
+                : `${KIND_TITLES[edge.kind] ?? edge.kind} → [${edgeTarget}]`;
+            caption.title = 'Открыть переход';
+            caption.addEventListener('click', () => this.selectEdge(edge));
+            row.appendChild(caption);
+            transitionSection.appendChild(row);
+        }
+
+        // New explicit transition: the select picks the TARGET group the
+        // «+ goto» / «+ if…» buttons will point at.
+        const createRow = document.createElement('span');
+        createRow.className = 'flow-node-create-transition-row';
+        const targetLabel = document.createElement('span');
+        targetLabel.textContent = 'Новая связь в группу:';
         const targetSelect = document.createElement('select');
         targetSelect.className = 'flow-target-select';
         targetSelect.title = 'Целевая группа нового перехода';
@@ -732,23 +836,25 @@ export class FlowGraphView {
             if (String(candidate.key) !== String(key))
                 targetSelect.appendChild(new Option(String(candidate.key), String(candidate.key)));
         }
-        info.appendChild(targetSelect);
-
         const gotoBtn = document.createElement('button');
         gotoBtn.textContent = '+ goto';
+        gotoBtn.title = 'Добавить безусловный переход в выбранную группу';
         gotoBtn.addEventListener('click', () => {
             if (targetSelect.value)
                 this.onCreateGoto(key, targetSelect.value);
         });
         const ifBtn = document.createElement('button');
         ifBtn.textContent = '+ if…';
+        ifBtn.title = 'Добавить условный переход в выбранную группу';
         ifBtn.addEventListener('click', () => {
             if (!targetSelect.value)
                 return;
             this.pendingEdge = { sourceKey: key, targetKey: targetSelect.value };
             this.showEdgeInspector({ pending: this.pendingEdge });
         });
-        info.append(gotoBtn, ifBtn);
+        createRow.append(targetLabel, targetSelect, gotoBtn, ifBtn);
+        transitionSection.appendChild(createRow);
+
         info.classList.remove('hidden');
     }
 
