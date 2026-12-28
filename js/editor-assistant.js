@@ -273,6 +273,17 @@ export class EditorAssistant {
         for (const event of data.events ?? [])
             this.renderEvent(event);
         this.cursor = data.nextCursor ?? this.cursor;
+        if (data.nextRunId && data.nextRunId !== this.runId) {
+            // Validation errors spawned an automatic fix follow-up run
+            // in the same chat session: keep following the chain.
+            this.appendSystem('Автопроверка нашла ошибки — агент исправляет автоматически…');
+            this.runId = data.nextRunId;
+            this.cursor = 0;
+            this.showStatus('Автопочинка…');
+            this.updateButtons();
+            this.schedulePoll(300);
+            return;
+        }
         if (data.done)
             await this.finish(data);
         else
@@ -299,6 +310,10 @@ export class EditorAssistant {
             this.showStatus(first
                 ? `Готово, но есть ошибки валидации: ${first.file ? `${first.file}: ` : ''}${first.message}`
                 : 'Готово, но есть ошибки валидации игры');
+        } else if (run?.validation?.warnings?.length) {
+            const first = run.validation.warnings[0];
+            const rest = run.validation.warnings.length - 1;
+            this.showStatus(`Готово. Предупреждения валидатора (${run.validation.warnings.length}): ${first.file ? `${first.file}: ` : ''}${first.message}${rest > 0 ? ` и ещё ${rest}` : ''}`);
         } else {
             this.showStatus('Готово');
         }
