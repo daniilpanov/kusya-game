@@ -19,6 +19,7 @@ import vm from 'node:vm';
 import { ActParser } from '../js/lib/act/act-parser.js';
 import { ActSerializer } from '../js/lib/act/act-serializer.js';
 import { getKnownActionNames } from '../js/actions.js';
+import { createStageState, applyActionToStage, parsePersonSprite } from '../js/lib/scene/stage-state.js';
 
 const TEXT_EXTS = new Set(['.act', '.toml', '.json', '.html', '.htm', '.css', '.js', '.mjs', '.md', '.txt']);
 const READ_CAP = 256 * 1024;
@@ -292,6 +293,46 @@ function assertExpectedHash(abs, relPath, expectedHash) {
 
 // --- Whole-game validation (tool + --validate mode) -------------------------
 
+// Image dimensions for overlap detection (headers only, no decoding).
+function sniffImageSize(buffer) {
+    try {
+        if (buffer.length >= 24
+            && buffer[0] === 0x89 && buffer[1] === 0x50 && buffer[2] === 0x4e && buffer[3] === 0x47)
+            return { width: buffer.readUInt32BE(16), height: buffer.readUInt32BE(20) };
+        if (buffer.length >= 10 && buffer.toString('ascii', 0, 3) === 'GIF')
+            return { width: buffer.readUInt16LE(6), height: buffer.readUInt16LE(8) };
+        if (buffer.length >= 4 && buffer[0] === 0xff && buffer[1] === 0xd8) {
+            let off = 2;
+            while (off + 9 < buffer.length) {
+                if (buffer[off] !== 0xff) { off++; continue; }
+                const marker = buffer[off + 1];
+                if (marker === 0xd9 || marker === 0xda)
+                    break;
+                if (marker === 0xc0 || marker === 0xc2)
+                    return { height: buffer.readUInt16BE(off + 5), width: buffer.readUInt16BE(off + 7) };
+                const len = buffer.readUInt16BE(off + 2);
+                if (len < 2)
+                    break;
+                off += 2 + len;
+            }
+        }
+    } catch {
+        return null;
+    }
+    return null;
+}
+
+// Sprite box on the 1280x720 design stage, mirroring .character CSS
+// (max 80% of the stage, never upscaled) and computeAnchorStyles.
+function spriteBox(dims, x, y) {
+    const scale = Math.min(1, (1280 * 0.8) / dims.width, (720 * 0.8) / dims.height);
+    const bw = dims.width * scale;
+    const bh = dims.height * scale;
+    const left = x * (1280 - bw);
+    const top = (1 - y) * (720 - bh);
+    return { left, top, right: left + bw, bottom: top + bh };
+}
+
 function validateGame(root) {
     const errors = [];
     const warnings = [];
@@ -365,9 +406,28 @@ function validateGame(root) {
         }
     }
 
-    // Scenes: parse + known actions + jump targets.
+    // Scenes: parse + known actions + jump targets + deep cross-references.
     const knownActions = new Set(getKnownActionNames());
     const sceneKeys = new Set(Object.keys(descriptor.scenes ?? {}));
+    const backgroundIds = new Set(Object.keys(descriptor.backgrounds ?? {}));
+    const statIds = new Set(Object.keys(descriptor.stats ?? {}));
+    const scriptIds = new Set(Object.keys(descriptor.scripts ?? {}));
+    const personSprites = new Map(Object.entries(descriptor.persons ?? {})
+        .map(([id, person]) => [id, new Set(Object.keys(person?.sprites ?? {}))]));
+    const spriteDimsCache = new Map();
+    const overlapWarned = new Set();
+    const personBox = (personId, entry) => {
+        const rel = descriptor.persons?.[personId]?.sprites?.[entry.spriteId];
+        if (typeof rel !== 'string')
+            return null;
+        if (!spriteDimsCache.has(rel)) {
+            let dims = null;
+            try { dims = sniffImageSize(fs.readFileSync(path.join(root, rel))); } catch { /* unknown size: skip pair */ }
+            spriteDimsCache.set(rel, dims);
+        }
+        const dims = spriteDimsCache.get(rel);
+        return dims ? spriteBox(dims, Number(entry.x ?? 0.5), Number(entry.y ?? 0.5)) : null;
+    };
     const sceneFiles = [...new Set(refs
         .filter((r) => r.from.startsWith('scenes.'))
         .map((r) => r.file))];
@@ -384,6 +444,26 @@ function validateGame(root) {
             continue;
         }
         const labels = new Set(ast.groups.map((g) => String(g.key)));
+        const stageState = createStageState();
+        const checkSpriteRef = (value, actionName, where) => {
+            if (value === null || value === undefined)
+                return;
+            const parsed = parsePersonSprite(value);
+            if (!parsed) {
+                errors.push({ file, message: `${actionName}: invalid sprite reference "${value}" in ${where}` });
+                return;
+            }
+            if (!personSprites.has(parsed.personId))
+                errors.push({ file, message: `${actionName}: person "${parsed.personId}" is not in descriptor [persons] in ${where}` });
+            else if (!personSprites.get(parsed.personId).has(parsed.spriteId))
+                errors.push({ file, message: `${actionName}: sprite "${value}" not found for person "${parsed.personId}" in ${where}` });
+        };
+        const checkDisplayText = (value, actionName, where) => {
+            if (typeof value !== 'string')
+                return;
+            for (const match of value.matchAll(/&(?:gt|lt|amp|quot|apos|nbsp);/g))
+                errors.push({ file, message: `HTML entity "${match[0]}" in ${actionName} text will render literally in ${where} (texts are inserted as plain text; write the character itself)` });
+        };
         for (const group of ast.groups) {
             for (const action of group.actions) {
                 const where = `group [${group.key}]`;
@@ -400,6 +480,68 @@ function validateGame(root) {
                     if (!sceneKeys.has(String(action.args[0])))
                         errors.push({ file, message: `gotoScene target "${action.args[0]}" is not a scene in ${where}` });
                 }
+
+                // Deep cross-references: ids used by actions must exist
+                // in the descriptor (bad ids fail silently at runtime:
+                // action errors are isolated and the stage just stays
+                // empty, e.g. the purple-screen background bug).
+                if (action.name === 'setBackground' && action.args.length >= 1
+                    && !backgroundIds.has(String(action.args[0])))
+                    errors.push({ file, message: `setBackground target "${action.args[0]}" is not a background in descriptor in ${where}` });
+                else if (action.name === 'showPersonSprite' || action.name === 'movePersonSprite')
+                    checkSpriteRef(action.args[0], action.name, where);
+                else if (action.name === 'showPhrasePerson')
+                    checkSpriteRef(action.args[0], action.name, where);
+                else if (action.name === 'showChoicePerson')
+                    checkSpriteRef(action.args[1], action.name, where);
+                else if (action.name === 'hidePerson' && action.args.length >= 1) {
+                    const personId = String(action.args[0]).split('.')[0];
+                    if (!personSprites.has(personId))
+                        errors.push({ file, message: `hidePerson target "${action.args[0]}" is not a person in descriptor in ${where}` });
+                }
+                else if (action.name === 'addStats' && action.args.length >= 1
+                    && !statIds.has(String(action.args[0])))
+                    errors.push({ file, message: `addStats target "${action.args[0]}" is not a stat in descriptor in ${where}` });
+                else if (action.name === 'runScript' && action.args.length >= 1
+                    && !scriptIds.has(String(action.args[0])))
+                    errors.push({ file, message: `runScript target "${action.args[0]}" is not registered in descriptor [scripts] in ${where}` });
+
+                const displayTexts = {
+                    showTitle: [action.args[0]],
+                    showPhrase: [action.args[0]],
+                    showPhrasePerson: [action.args[2]],
+                    showChoice: [action.args[1], ...action.args.slice(2).filter((v) => typeof v === 'string')],
+                    showChoicePerson: [action.args[2], ...action.args.slice(3).filter((v) => typeof v === 'string')],
+                }[action.name] ?? [];
+                for (const text of displayTexts)
+                    checkDisplayText(text, action.name, where);
+
+                try {
+                    applyActionToStage(stageState, action);
+                } catch { /* reducer is best-effort for validation */ }
+            }
+
+            // Visible-person overlaps at this group boundary (deep check).
+            const visiblePersons = Object.entries(stageState.persons ?? {})
+                .filter(([, entry]) => entry.visible);
+            for (let i = 0; i < visiblePersons.length; i++) {
+                for (let j = i + 1; j < visiblePersons.length; j++) {
+                    const [idA, entryA] = visiblePersons[i];
+                    const [idB, entryB] = visiblePersons[j];
+                    const boxA = personBox(idA, entryA);
+                    const boxB = personBox(idB, entryB);
+                    if (!boxA || !boxB)
+                        continue;
+                    const overlapX = Math.min(boxA.right, boxB.right) - Math.max(boxA.left, boxB.left);
+                    const overlapY = Math.min(boxA.bottom, boxB.bottom) - Math.max(boxA.top, boxB.top);
+                    if (overlapX > 2 && overlapY > 2) {
+                        const dedupeKey = `${file}|${idA}|${idB}`;
+                        if (!overlapWarned.has(dedupeKey)) {
+                            overlapWarned.add(dedupeKey);
+                            warnings.push({ file, message: `Persons "${idA}" and "${idB}" overlap in group [${group.key}] (anchors (${entryA.x}, ${entryA.y}) / (${entryB.x}, ${entryB.y}))` });
+                        }
+                    }
+                }
             }
         }
     }
@@ -410,6 +552,47 @@ function validateGame(root) {
         for (const entry of walkEntries(root, scenesDir)) {
             if (!entry.isDir && entry.rel.endsWith('.act') && !referenced.has(entry.rel))
                 warnings.push({ file: entry.rel, message: 'Scene file is not registered in descriptor.toml [scenes]' });
+        }
+    }
+
+    // Files nothing references (asset/script the agent forgot to
+    // connect): descriptor refs are known; code/template files are
+    // searched by relative path or basename as a heuristic.
+    {
+        const corpusParts = [];
+        const corpusFiles = new Set();
+        const addCorpus = (rel) => {
+            if (!rel || corpusFiles.has(rel))
+                return;
+            corpusFiles.add(rel);
+            try {
+                corpusParts.push(fs.readFileSync(path.join(root, rel), 'utf8'));
+            } catch { /* missing/binary corpus entries are skipped */ }
+        };
+        addCorpus('config/descriptor.toml');
+        for (const f of sceneFiles)
+            addCorpus(f);
+        for (const { file } of refs) {
+            if (/\.(js|html|css|txt|md|json)$/i.test(file))
+                addCorpus(file);
+        }
+        const corpus = corpusParts.join('\n');
+        const unconnectedExempt = new Set([
+            'misc/source.txt', 'misc/source.md', 'misc/import-manifest.json', 'misc/CREDITS.txt',
+        ]);
+        for (const dir of ['bg', 'sprites', 'scripts', 'misc']) {
+            const absDir = path.join(root, dir);
+            if (!fs.existsSync(absDir))
+                continue;
+            for (const entry of walkEntries(root, absDir)) {
+                if (entry.isDir || entry.rel.endsWith('.bak') || unconnectedExempt.has(entry.rel))
+                    continue;
+                if (referenced.has(entry.rel))
+                    continue;
+                if (corpus.includes(entry.rel) || corpus.includes(path.basename(entry.rel)))
+                    continue;
+                warnings.push({ file: entry.rel, message: 'File is not referenced anywhere (descriptor, scenes or scripts) — connect it or delete it' });
+            }
         }
     }
 
