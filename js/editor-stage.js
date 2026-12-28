@@ -271,8 +271,14 @@ export class LiveStageView {
             this.els.stageBox.appendChild(hint);
             this.els.timeline.innerHTML = '';
             this.els.inspector.innerHTML = '';
-            this.els.toolbarBg.innerHTML = '';
-            this.els.toolbarPersons.innerHTML = '';
+            // Palettes stay usable before a scene is chosen: uploading a
+            // background/sprite right after picking a game must show up.
+            if (editorContext)
+                this._renderPalettes(null, editorContext);
+            else {
+                this.els.toolbarBg.innerHTML = '';
+                this.els.toolbarPersons.innerHTML = '';
+            }
             return;
         }
 

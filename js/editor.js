@@ -823,7 +823,7 @@ export class ScenesEditor {
     }
 
     onStageInsertPerson(personSprite, x, y) {
-        if (!this.ast) return;
+        if (!this.ast) return this.setStatus('Сначала выберите сцену', 'error');
         const group = this.ast.groups[this.stageCursor.groupIndex];
         if (!group)
             return this.setStatus('Сначала выберите группу', 'error');
@@ -839,7 +839,7 @@ export class ScenesEditor {
     }
 
     onStageSetBackground(bgKey) {
-        if (!this.ast) return;
+        if (!this.ast) return this.setStatus('Сначала выберите сцену', 'error');
         this.pushHistory();
         const snap = buildStageSnapshot(this.ast.groups, this.stageCursor, {});
         const src = snap.backgroundSource;
