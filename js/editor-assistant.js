@@ -19,6 +19,9 @@ export class EditorAssistant {
         this.pollTimer = null;
         this.textBubbles = new Map();
         this.toolLines = new Map();
+        this.sessions = [];
+        this.activeSessionId = null;
+        this.mode = 'general';
 
         this.$toggleBtn = document.getElementById('assistantToggleBtn');
         this.$panel = document.getElementById('assistantPanel');
@@ -31,12 +34,26 @@ export class EditorAssistant {
         this.$stopBtn = document.getElementById('assistantStopBtn');
         this.$rollbackBtn = document.getElementById('assistantRollbackBtn');
         this.$webToggle = document.getElementById('assistantWebToggle');
+        this.$modeButtons = this.$panel?.querySelectorAll('#assistantModeGroup button') ?? [];
+        this.$attachBtn = document.getElementById('assistantAttachBtn');
+        this.$fileInput = document.getElementById('assistantFileInput');
+        this.$tabs = document.getElementById('assistantTabs');
+        this.$newTabBtn = document.getElementById('assistantNewTabBtn');
 
         this.$toggleBtn?.addEventListener('click', () => this.toggle());
         this.$closeBtn?.addEventListener('click', () => this.close());
         this.$sendBtn?.addEventListener('click', () => this.send().catch((e) => this.appendError(e.message)));
         this.$stopBtn?.addEventListener('click', () => this.stop().catch((e) => this.appendError(e.message)));
         this.$rollbackBtn?.addEventListener('click', () => this.rollback().catch((e) => this.appendError(e.message)));
+        this.$newTabBtn?.addEventListener('click', () => this.createSession().catch((e) => this.appendError(e.message)));
+        this.$modeButtons.forEach((btn) => btn.addEventListener('click', () => this.setMode(btn.dataset.mode)));
+        this.$attachBtn?.addEventListener('click', () => this.$fileInput?.click());
+        this.$fileInput?.addEventListener('change', () => {
+            const file = this.$fileInput.files?.[0];
+            this.$fileInput.value = '';
+            if (file)
+                this.uploadImport(file).catch((e) => this.appendError(e.message));
+        });
         this.$input?.addEventListener('keydown', (event) => {
             if (event.key === 'Enter' && !event.shiftKey) {
                 event.preventDefault();
@@ -65,21 +82,115 @@ export class EditorAssistant {
         if (this.$gameLabel)
             this.$gameLabel.textContent = this.gameId ? `· ${this.gameId}` : '';
         this.showStatus(null);
+        this.sessions = [];
+        this.activeSessionId = null;
+        this.renderTabs();
         this.updateButtons();
         if (this.gameId)
-            this.resumeActiveRun().catch(() => {});
+            this.loadSessions().catch(() => {});
     }
 
-    async resumeActiveRun() {
-        const data = await Utils.fetchJSON(`${this.apiBase()}/session`);
-        if (data.activeRunId && this.gameId) {
-            this.runId = data.activeRunId;
-            this.cursor = 0;
+    async loadSessions() {
+        const data = await Utils.fetchJSON(`${this.apiBase()}/sessions`);
+        this.sessions = data.sessions ?? [];
+        const runningSession = this.sessions.find((s) => s.activeRunId);
+        const initialId = runningSession?.id ?? data.activeSessionId ?? this.sessions[0]?.id;
+        if (initialId)
+            await this.switchSession(initialId, { activate: false });
+        else
+            this.renderTabs();
+    }
+
+    async switchSession(sessionId, { activate = true } = {}) {
+        if (activate)
+            await Utils.fetchJSON(`${this.apiBase()}/sessions/${encodeURIComponent(sessionId)}/activate`, { method: 'POST' });
+        this.stopPolling();
+        this.activeSessionId = sessionId;
+        this.runId = null;
+        this.cursor = 0;
+        this.running = false;
+        this.textBubbles.clear();
+        this.toolLines.clear();
+        if (this.$log)
+            this.$log.innerHTML = '';
+        this.$rollbackBtn?.classList.add('hidden');
+        this.showStatus(null);
+        this.renderTabs();
+        this.updateButtons();
+
+        const history = await Utils.fetchJSON(`${this.apiBase()}/sessions/${encodeURIComponent(sessionId)}/history`);
+        for (const event of history.events ?? [])
+            this.renderEvent(event);
+        if (history.activeRunId) {
+            this.runId = history.activeRunId;
+            this.cursor = history.activeCursor ?? 0;
             this.running = true;
-            this.appendSystem('Выполняется ранее запущенный ассистент — показываю его ход с начала.');
+            this.appendSystem('Выполняется ранее запущенный ассистент — показываю его ход.');
             this.showStatus('Выполняется…');
             this.updateButtons();
             this.schedulePoll(0);
+        }
+    }
+
+    async createSession() {
+        const data = await Utils.fetchJSON(`${this.apiBase()}/sessions`, { method: 'POST', body: {} });
+        this.sessions = data.sessions ?? this.sessions;
+        if (data.activeSessionId)
+            await this.switchSession(data.activeSessionId, { activate: false });
+    }
+
+    async renameSession(session) {
+        const title = prompt('Название чата', session.title);
+        if (!title?.trim())
+            return;
+        const data = await Utils.fetchJSON(`${this.apiBase()}/sessions/${encodeURIComponent(session.id)}/rename`, { method: 'POST', body: { title: title.trim() } });
+        this.sessions = data.sessions ?? this.sessions;
+        this.renderTabs();
+    }
+
+    async deleteSession(session) {
+        if (!confirm(`Закрыть чат «${session.title}»?\nИстория чата будет удалена.`))
+            return;
+        const data = await Utils.fetchJSON(`${this.apiBase()}/sessions/${encodeURIComponent(session.id)}`, { method: 'DELETE' });
+        this.sessions = data.sessions ?? [];
+        const nextId = data.activeSessionId ?? this.sessions[0]?.id;
+        if (nextId)
+            await this.switchSession(nextId, { activate: false });
+        else {
+            this.activeSessionId = null;
+            this.renderTabs();
+        }
+    }
+
+    renderTabs() {
+        if (!this.$tabs)
+            return;
+        this.$tabs.innerHTML = '';
+        for (const session of this.sessions) {
+            const tab = document.createElement('div');
+            tab.className = 'assistant-tab'
+                + (session.id === this.activeSessionId ? ' active' : '')
+                + (session.activeRunId ? ' running' : '');
+            tab.title = session.title;
+            const titleEl = document.createElement('span');
+            titleEl.className = 'assistant-tab-title';
+            titleEl.textContent = session.title;
+            const closeBtn = document.createElement('button');
+            closeBtn.type = 'button';
+            closeBtn.className = 'assistant-tab-close';
+            closeBtn.textContent = '✕';
+            closeBtn.title = 'Закрыть чат';
+            tab.append(titleEl, closeBtn);
+            tab.addEventListener('click', () => {
+                if (session.id !== this.activeSessionId)
+                    this.switchSession(session.id).catch((e) => this.appendError(e.message));
+            });
+            tab.addEventListener('dblclick', () => this.renameSession(session).catch((e) => this.appendError(e.message)));
+            closeBtn.addEventListener('click', (e) => {
+                e.stopPropagation();
+                this.deleteSession(session).catch((err) => this.appendError(err.message));
+            });
+            this.$tabs.appendChild(tab);
         }
     }
 
@@ -121,6 +232,35 @@ export class EditorAssistant {
         }), delay);
     }
 
+    setMode(mode) {
+        this.mode = mode;
+        this.$modeButtons.forEach((btn) => btn.classList.toggle('active', btn.dataset.mode === mode));
+    }
+
+    async uploadImport(file) {
+        if (!this.gameId)
+            return;
+        this.appendSystem(`Импортирую ${file.name}…`);
+        const form = new FormData();
+        form.append('file', file);
+        const response = await fetch(`${this.apiBase()}/import`, { method: 'POST', body: form });
+        const data = await response.json().catch(() => null);
+        if (!response.ok || !data?.success)
+            throw new Error(data?.error || `Import failed: HTTP ${response.status}`);
+
+        this.setMode('import');
+        const isDocx = data.kind === 'docx';
+        this.appendSystem(isDocx
+            ? `Импортировано из docx: ${data.sourcePath} (картинок: ${(data.images ?? []).length}), манифест: ${data.manifestPath}. Текст запроса подставлен ниже — отредактируйте при необходимости и нажмите «Отправить».`
+            : `Импортирован текст: ${data.sourcePath}. Текст запроса подставлен ниже — отредактируйте при необходимости и нажмите «Отправить».`);
+        if (this.$input) {
+            this.$input.value = isDocx
+                ? 'Реализуй игру по импортированному документу: прочитай misc/source.md целиком и misc/import-manifest.json. Картинки уже извлечены в misc/imported/, плейсхолдеры [IMAGE n] в source.md — места вставки. Сравни импортированные картинки с уже существующими ассетами игры (имена и контекст): где та же — используй существующий файл, где новая — зарегистрируй импортированную в bg/ или sprites/ через descriptor. Построй сцены по структуре текста, сохранив порядок картинок. В финале перечисли переиспользованные и новые картинки.'
+                : 'Реализуй игру по прикреплённому тексту misc/source.txt: прочитай его целиком, сравни с уже существующими ассетами игры (где картинка уже есть — используй существующий файл, где нужна новая — скажи об этом или скачай в интернет-режиме) и построй сцены по структуре текста. В финале опиши, что сделано.';
+            this.$input.focus();
+        }
+    }
+
     async send() {
         const text = this.$input?.value.trim() ?? '';
         if (!text || this.running || !this.gameId)
@@ -137,7 +277,7 @@ export class EditorAssistant {
         this.updateButtons();
 
         try {
-            const data = await Utils.fetchJSON(`${this.apiBase()}/runs`, { method: 'POST', body: { text, web: !!this.$webToggle?.checked } });
+            const data = await Utils.fetchJSON(`${this.apiBase()}/runs`, { method: 'POST', body: { text, web: !!this.$webToggle?.checked, sessionId: this.activeSessionId, mode: this.mode } });
             this.runId = data.run.runId;
             this.cursor = 0;
             this.schedulePoll(300);
@@ -174,6 +314,17 @@ export class EditorAssistant {
         for (const event of data.events ?? [])
             this.renderEvent(event);
         this.cursor = data.nextCursor ?? this.cursor;
+        if (data.nextRunId && data.nextRunId !== this.runId) {
+            // Validation errors spawned an automatic fix follow-up run
+            // in the same chat session: keep following the chain.
+            this.appendSystem('Автопроверка нашла ошибки — агент исправляет автоматически…');
+            this.runId = data.nextRunId;
+            this.cursor = 0;
+            this.showStatus('Автопочинка…');
+            this.updateButtons();
+            this.schedulePoll(300);
+            return;
+        }
         if (data.done)
             await this.finish(data);
         else
@@ -200,6 +351,10 @@ export class EditorAssistant {
             this.showStatus(first
                 ? `Готово, но есть ошибки валидации: ${first.file ? `${first.file}: ` : ''}${first.message}`
                 : 'Готово, но есть ошибки валидации игры');
+        } else if (run?.validation?.warnings?.length) {
+            const first = run.validation.warnings[0];
+            const rest = run.validation.warnings.length - 1;
+            this.showStatus(`Готово. Предупреждения валидатора (${run.validation.warnings.length}): ${first.file ? `${first.file}: ` : ''}${first.message}${rest > 0 ? ` и ещё ${rest}` : ''}`);
         } else {
             this.showStatus('Готово');
         }
@@ -220,7 +375,9 @@ export class EditorAssistant {
     }
 
     renderEvent(event) {
-        if (event.kind === 'text') {
+        if (event.kind === 'system') {
+            this.appendSystem(event.text);
+        } else if (event.kind === 'text') {
             let el = event.partId ? this.textBubbles.get(event.partId) : null;
             if (!el) {
                 el = this.appendMessage('assistant-msg-text', '');
@@ -287,6 +444,7 @@ export class EditorAssistant {
         this.$stopBtn?.classList.toggle('hidden', !this.running);
         this.$input?.toggleAttribute('disabled', this.running || !this.gameId);
         this.$webToggle?.toggleAttribute('disabled', this.running || !this.gameId);
+        this.$attachBtn?.toggleAttribute('disabled', this.running || !this.gameId);
         this.$toggleBtn?.classList.toggle('assistant-running', this.running);
     }
 }

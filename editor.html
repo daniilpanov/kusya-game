@@ -86,12 +86,26 @@
                     <span>🤖 Ассистент <span id="assistantGameLabel" class="assistant-game-label"></span></span>
                     <button id="assistantCloseBtn" type="button" title="Закрыть">✕</button>
                 </div>
+                <div class="assistant-tabs-row">
+                    <div id="assistantTabs" class="assistant-tabs"></div>
+                    <button id="assistantNewTabBtn" type="button" title="Новый чат">＋</button>
+                </div>
                 <div id="assistantLog" class="assistant-log">
                     <div class="assistant-msg assistant-msg-system">Ассистент работает с файлами выбранной игры (OpenCode + MCP-инструменты только по этой игре). Опишите задачу, например: «Добавь сцену, где герой находит ключ».</div>
                 </div>
                 <div id="assistantStatus" class="assistant-status hidden"></div>
                 <div class="assistant-compose">
-                    <label class="assistant-options"><input type="checkbox" id="assistantWebToggle"> 🌐 Интернет (поиск и скачивание ассетов)</label>
+                    <div class="assistant-options">
+                        <label><input type="checkbox" id="assistantWebToggle"> 🌐 Интернет</label>
+                        <span class="assistant-mode-group" id="assistantModeGroup">
+                            <button type="button" data-mode="general" class="active">Общий</button>
+                            <button type="button" data-mode="minigame">Мини-игра</button>
+                            <button type="button" data-mode="templates">Шаблоны</button>
+                            <button type="button" data-mode="story">Сюжет</button>
+                        </span>
+                        <button type="button" id="assistantAttachBtn" title="Прикрепить txt/docx с текстом игры">📎 Файл</button>
+                        <input type="file" id="assistantFileInput" accept=".txt,.docx" hidden>
+                    </div>
                     <textarea id="assistantInput" rows="3" placeholder="Что сделать с игрой?"></textarea>
                     <div class="assistant-actions">
                         <button id="assistantSendBtn" type="button">Отправить</button>

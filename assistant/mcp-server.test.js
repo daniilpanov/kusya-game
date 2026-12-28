@@ -440,12 +440,104 @@ try {
         assert.equal(goodWrite.isError, false, goodWrite.raw);
     });
 
+    // Deep cross-references: ids used in scenes must exist in the descriptor.
+    fs.writeFileSync(path.join(gameDir, 'scenes/1.ru.act'), [
+        '[0]',
+        'setBackground(nope_bg)',
+        'showPersonSprite(vi.nope, false, 0.2, 1)',
+        'showPhrase("health &gt; 0")',
+        'addStats(nope_stat, 1)',
+        'runScript(nope_script)',
+        '',
+        '[1]',
+        'end()',
+        '',
+    ].join('\n'));
+    const deepInvalid = await rpc.tool('validate_game');
+    check('validate_game catches cross-reference and entity errors', () => {
+        assert.equal(deepInvalid.body.valid, false);
+        const messages = deepInvalid.body.errors.map((e) => e.message).join('\n');
+        assert.match(messages, /setBackground target "nope_bg"/);
+        assert.match(messages, /sprite "vi\.nope" not found/);
+        assert.match(messages, /addStats target "nope_stat"/);
+        assert.match(messages, /runScript target "nope_script"/);
+        assert.match(messages, /HTML entity "&gt;"/);
+    });
+    fs.writeFileSync(path.join(gameDir, 'scenes/1.ru.act'), SCENE_1);
+
     const cli = await execFileAsync('node', [serverPath, '--validate', gameDir], {
         env: { ...process.env, KUSYA_GAMES_ROOT: gamesRoot },
     });
     check('--validate mode exits 0 with a valid report', () => {
         assert.equal(JSON.parse(cli.stdout).valid, true);
     });
+
+    // Deep warnings: overlapping visible persons + unconnected files.
+    {
+        const pngHeader = (w, h) => {
+            const dim = (n) => { const b = Buffer.alloc(4); b.writeUInt32BE(n, 0); return b; };
+            return Buffer.concat([
+                Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]),
+                Buffer.from([0, 0, 0, 13]),
+                Buffer.from('IHDR'),
+                dim(w),
+                dim(h),
+                Buffer.alloc(9),
+            ]);
+        };
+        fs.writeFileSync(path.join(gameDir, 'sprites/vi/default.png'), pngHeader(400, 400));
+        fs.mkdirSync(path.join(gameDir, 'sprites/bob'), { recursive: true });
+        fs.writeFileSync(path.join(gameDir, 'sprites/bob/default.png'), pngHeader(400, 400));
+        fs.writeFileSync(
+            path.join(gameDir, 'config/descriptor.toml'),
+            `${DESCRIPTOR}\n[persons.bob]\nname = "Bob"\n[persons.bob.sprites]\ndefault = "sprites/bob/default.png"\n`,
+        );
+        fs.writeFileSync(
+            path.join(gameDir, 'scenes/1.ru.act'),
+            '[0]\nshowPersonSprite(vi.default, false, 0.2, 1)\nshowPersonSprite(bob.default, false, 0.2, 1)\n\n[1]\nend()\n',
+        );
+        fs.writeFileSync(path.join(gameDir, 'misc/orphan.png'), pngHeader(10, 10));
+
+        const deepWarnings = await rpc.tool('validate_game');
+        check('validate_game warns about overlapping persons and unconnected files', () => {
+            assert.ok(deepWarnings.body.warnings.some((w) => /overlap/.test(w.message)), JSON.stringify(deepWarnings.body.warnings));
+            assert.ok(deepWarnings.body.warnings.some((w) => w.file === 'misc/orphan.png'), JSON.stringify(deepWarnings.body.warnings));
+        });
+
+        fs.writeFileSync(path.join(gameDir, 'scenes/1.ru.act'), SCENE_1);
+        fs.writeFileSync(path.join(gameDir, 'config/descriptor.toml'), DESCRIPTOR);
+        fs.writeFileSync(path.join(gameDir, 'sprites/vi/default.png'), Buffer.from([0x89, 0x50, 0x4e, 0x47]));
+        fs.rmSync(path.join(gameDir, 'sprites/bob'), { recursive: true, force: true });
+        fs.unlinkSync(path.join(gameDir, 'misc/orphan.png'));
+    }
+
+    // Script lints: elementFromPoint without ghost pointer-events, and
+    // CSS classes the script uses but the game styles do not define.
+    {
+        fs.mkdirSync(path.join(gameDir, 'scripts'), { recursive: true });
+        fs.writeFileSync(path.join(gameDir, 'scripts/probe.js'), [
+            'export function up(ctx) {}',
+            'export function run(ctx, yieldBack) {}',
+            'export function down(ctx) {}',
+            "const hit = document.elementFromPoint(0, 0);",
+            "const node = document.createElement('div');",
+            "node.className = 'probe-ghost probe-missing';",
+            "node.classList.add('probe-on');",
+            '',
+        ].join('\n'));
+        fs.writeFileSync(
+            path.join(gameDir, 'config/descriptor.toml'),
+            `${DESCRIPTOR}\n[scripts]\nprobe = "scripts/probe.js"\n`,
+        );
+        const linted = await rpc.tool('validate_game');
+        check('validate_game lints script ghosts and undefined classes', () => {
+            assert.ok(linted.body.warnings.some((w) => /elementFromPoint/.test(w.message)), JSON.stringify(linted.body.warnings));
+            assert.ok(linted.body.warnings.some((w) => /"probe-missing"/.test(w.message)), JSON.stringify(linted.body.warnings));
+            assert.ok(linted.body.warnings.some((w) => /"probe-on"/.test(w.message)), JSON.stringify(linted.body.warnings));
+        });
+        fs.rmSync(path.join(gameDir, 'scripts'), { recursive: true, force: true });
+        fs.writeFileSync(path.join(gameDir, 'config/descriptor.toml'), DESCRIPTOR);
+    }
 } finally {
     child.kill('SIGKILL');
 }
