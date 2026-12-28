@@ -52,6 +52,11 @@ echo "Running js/editor-context.test.js..."
 node js/editor-context.test.js
 echo -e "${GREEN}✓ editor-context tests passed!${NC}"
 
+echo -e "${YELLOW}Running editor-files tests...${NC}"
+echo "Running js/editor-files.test.js..."
+node js/editor-files.test.js
+echo -e "${GREEN}✓ editor-files tests passed!${NC}"
+
 echo -e "${YELLOW}Running drag-binding tests...${NC}"
 echo "Running js/lib/scene/drag-binding.test.js..."
 node js/lib/scene/drag-binding.test.js
