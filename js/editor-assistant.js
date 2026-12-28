@@ -19,6 +19,8 @@ export class EditorAssistant {
         this.pollTimer = null;
         this.textBubbles = new Map();
         this.toolLines = new Map();
+        this.sessions = [];
+        this.activeSessionId = null;
 
         this.$toggleBtn = document.getElementById('assistantToggleBtn');
         this.$panel = document.getElementById('assistantPanel');
@@ -31,12 +33,15 @@ export class EditorAssistant {
         this.$stopBtn = document.getElementById('assistantStopBtn');
         this.$rollbackBtn = document.getElementById('assistantRollbackBtn');
         this.$webToggle = document.getElementById('assistantWebToggle');
+        this.$tabs = document.getElementById('assistantTabs');
+        this.$newTabBtn = document.getElementById('assistantNewTabBtn');
 
         this.$toggleBtn?.addEventListener('click', () => this.toggle());
         this.$closeBtn?.addEventListener('click', () => this.close());
         this.$sendBtn?.addEventListener('click', () => this.send().catch((e) => this.appendError(e.message)));
         this.$stopBtn?.addEventListener('click', () => this.stop().catch((e) => this.appendError(e.message)));
         this.$rollbackBtn?.addEventListener('click', () => this.rollback().catch((e) => this.appendError(e.message)));
+        this.$newTabBtn?.addEventListener('click', () => this.createSession().catch((e) => this.appendError(e.message)));
         this.$input?.addEventListener('keydown', (event) => {
             if (event.key === 'Enter' && !event.shiftKey) {
                 event.preventDefault();
@@ -65,21 +70,115 @@ export class EditorAssistant {
         if (this.$gameLabel)
             this.$gameLabel.textContent = this.gameId ? `· ${this.gameId}` : '';
         this.showStatus(null);
+        this.sessions = [];
+        this.activeSessionId = null;
+        this.renderTabs();
         this.updateButtons();
         if (this.gameId)
-            this.resumeActiveRun().catch(() => {});
+            this.loadSessions().catch(() => {});
     }
 
-    async resumeActiveRun() {
-        const data = await Utils.fetchJSON(`${this.apiBase()}/session`);
-        if (data.activeRunId && this.gameId) {
-            this.runId = data.activeRunId;
-            this.cursor = 0;
+    async loadSessions() {
+        const data = await Utils.fetchJSON(`${this.apiBase()}/sessions`);
+        this.sessions = data.sessions ?? [];
+        const runningSession = this.sessions.find((s) => s.activeRunId);
+        const initialId = runningSession?.id ?? data.activeSessionId ?? this.sessions[0]?.id;
+        if (initialId)
+            await this.switchSession(initialId, { activate: false });
+        else
+            this.renderTabs();
+    }
+
+    async switchSession(sessionId, { activate = true } = {}) {
+        if (activate)
+            await Utils.fetchJSON(`${this.apiBase()}/sessions/${encodeURIComponent(sessionId)}/activate`, { method: 'POST' });
+        this.stopPolling();
+        this.activeSessionId = sessionId;
+        this.runId = null;
+        this.cursor = 0;
+        this.running = false;
+        this.textBubbles.clear();
+        this.toolLines.clear();
+        if (this.$log)
+            this.$log.innerHTML = '';
+        this.$rollbackBtn?.classList.add('hidden');
+        this.showStatus(null);
+        this.renderTabs();
+        this.updateButtons();
+
+        const history = await Utils.fetchJSON(`${this.apiBase()}/sessions/${encodeURIComponent(sessionId)}/history`);
+        for (const event of history.events ?? [])
+            this.renderEvent(event);
+        if (history.activeRunId) {
+            this.runId = history.activeRunId;
+            this.cursor = history.activeCursor ?? 0;
             this.running = true;
-            this.appendSystem('Выполняется ранее запущенный ассистент — показываю его ход с начала.');
+            this.appendSystem('Выполняется ранее запущенный ассистент — показываю его ход.');
             this.showStatus('Выполняется…');
             this.updateButtons();
             this.schedulePoll(0);
+        }
+    }
+
+    async createSession() {
+        const data = await Utils.fetchJSON(`${this.apiBase()}/sessions`, { method: 'POST', body: {} });
+        this.sessions = data.sessions ?? this.sessions;
+        if (data.activeSessionId)
+            await this.switchSession(data.activeSessionId, { activate: false });
+    }
+
+    async renameSession(session) {
+        const title = prompt('Название чата', session.title);
+        if (!title?.trim())
+            return;
+        const data = await Utils.fetchJSON(`${this.apiBase()}/sessions/${encodeURIComponent(session.id)}/rename`, { method: 'POST', body: { title: title.trim() } });
+        this.sessions = data.sessions ?? this.sessions;
+        this.renderTabs();
+    }
+
+    async deleteSession(session) {
+        if (!confirm(`Закрыть чат «${session.title}»?\nИстория чата будет удалена.`))
+            return;
+        const data = await Utils.fetchJSON(`${this.apiBase()}/sessions/${encodeURIComponent(session.id)}`, { method: 'DELETE' });
+        this.sessions = data.sessions ?? [];
+        const nextId = data.activeSessionId ?? this.sessions[0]?.id;
+        if (nextId)
+            await this.switchSession(nextId, { activate: false });
+        else {
+            this.activeSessionId = null;
+            this.renderTabs();
+        }
+    }
+
+    renderTabs() {
+        if (!this.$tabs)
+            return;
+        this.$tabs.innerHTML = '';
+        for (const session of this.sessions) {
+            const tab = document.createElement('div');
+            tab.className = 'assistant-tab'
+                + (session.id === this.activeSessionId ? ' active' : '')
+                + (session.activeRunId ? ' running' : '');
+            tab.title = session.title;
+            const titleEl = document.createElement('span');
+            titleEl.className = 'assistant-tab-title';
+            titleEl.textContent = session.title;
+            const closeBtn = document.createElement('button');
+            closeBtn.type = 'button';
+            closeBtn.className = 'assistant-tab-close';
+            closeBtn.textContent = '✕';
+            closeBtn.title = 'Закрыть чат';
+            tab.append(titleEl, closeBtn);
+            tab.addEventListener('click', () => {
+                if (session.id !== this.activeSessionId)
+                    this.switchSession(session.id).catch((e) => this.appendError(e.message));
+            });
+            tab.addEventListener('dblclick', () => this.renameSession(session).catch((e) => this.appendError(e.message)));
+            closeBtn.addEventListener('click', (e) => {
+                e.stopPropagation();
+                this.deleteSession(session).catch((err) => this.appendError(err.message));
+            });
+            this.$tabs.appendChild(tab);
         }
     }
 
@@ -137,7 +236,7 @@ export class EditorAssistant {
         this.updateButtons();
 
         try {
-            const data = await Utils.fetchJSON(`${this.apiBase()}/runs`, { method: 'POST', body: { text, web: !!this.$webToggle?.checked } });
+            const data = await Utils.fetchJSON(`${this.apiBase()}/runs`, { method: 'POST', body: { text, web: !!this.$webToggle?.checked, sessionId: this.activeSessionId } });
             this.runId = data.run.runId;
             this.cursor = 0;
             this.schedulePoll(300);
@@ -220,7 +319,9 @@ export class EditorAssistant {
     }
 
     renderEvent(event) {
-        if (event.kind === 'text') {
+        if (event.kind === 'system') {
+            this.appendSystem(event.text);
+        } else if (event.kind === 'text') {
             let el = event.partId ? this.textBubbles.get(event.partId) : null;
             if (!el) {
                 el = this.appendMessage('assistant-msg-text', '');

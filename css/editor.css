@@ -1130,6 +1130,74 @@
     gap: 8px;
 }
 
+.assistant-tabs-row {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    padding: 6px 10px 0;
+}
+
+.assistant-tabs {
+    display: flex;
+    gap: 4px;
+    overflow-x: auto;
+    flex: 1;
+    min-width: 0;
+}
+
+.assistant-tab {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    padding: 4px 8px;
+    border: 1px solid #d0d4da;
+    border-bottom: none;
+    border-radius: 8px 8px 0 0;
+    background: #eef1f5;
+    font-size: 12px;
+    cursor: pointer;
+    white-space: nowrap;
+}
+
+.assistant-tab.active {
+    background: #fff;
+    border-bottom-color: #fff;
+    font-weight: 600;
+}
+
+.assistant-tab-title {
+    max-width: 140px;
+    overflow: hidden;
+    text-overflow: ellipsis;
+}
+
+.assistant-tab.running .assistant-tab-title::after {
+    content: ' ●';
+    color: #b26a00;
+    font-size: 9px;
+}
+
+.assistant-tab-close {
+    border: none;
+    background: transparent;
+    cursor: pointer;
+    padding: 0 2px;
+    color: #8a94a6;
+    font-size: 11px;
+}
+
+#assistantNewTabBtn {
+    flex: 0 0 auto;
+    width: 28px;
+    height: 28px;
+    border: 1px solid #d0d4da;
+    border-radius: 8px;
+    background: #f4f6f9;
+    cursor: pointer;
+    font-size: 15px;
+    line-height: 1;
+}
+
 .assistant-options {
     display: flex;
     align-items: center;
