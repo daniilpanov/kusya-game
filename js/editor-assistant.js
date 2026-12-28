@@ -21,6 +21,7 @@ export class EditorAssistant {
         this.toolLines = new Map();
         this.sessions = [];
         this.activeSessionId = null;
+        this.mode = 'general';
 
         this.$toggleBtn = document.getElementById('assistantToggleBtn');
         this.$panel = document.getElementById('assistantPanel');
@@ -33,6 +34,9 @@ export class EditorAssistant {
         this.$stopBtn = document.getElementById('assistantStopBtn');
         this.$rollbackBtn = document.getElementById('assistantRollbackBtn');
         this.$webToggle = document.getElementById('assistantWebToggle');
+        this.$modeButtons = this.$panel?.querySelectorAll('#assistantModeGroup button') ?? [];
+        this.$attachBtn = document.getElementById('assistantAttachBtn');
+        this.$fileInput = document.getElementById('assistantFileInput');
         this.$tabs = document.getElementById('assistantTabs');
         this.$newTabBtn = document.getElementById('assistantNewTabBtn');
 
@@ -42,6 +46,14 @@ export class EditorAssistant {
         this.$stopBtn?.addEventListener('click', () => this.stop().catch((e) => this.appendError(e.message)));
         this.$rollbackBtn?.addEventListener('click', () => this.rollback().catch((e) => this.appendError(e.message)));
         this.$newTabBtn?.addEventListener('click', () => this.createSession().catch((e) => this.appendError(e.message)));
+        this.$modeButtons.forEach((btn) => btn.addEventListener('click', () => this.setMode(btn.dataset.mode)));
+        this.$attachBtn?.addEventListener('click', () => this.$fileInput?.click());
+        this.$fileInput?.addEventListener('change', () => {
+            const file = this.$fileInput.files?.[0];
+            this.$fileInput.value = '';
+            if (file)
+                this.uploadImport(file).catch((e) => this.appendError(e.message));
+        });
         this.$input?.addEventListener('keydown', (event) => {
             if (event.key === 'Enter' && !event.shiftKey) {
                 event.preventDefault();
@@ -220,6 +232,35 @@ export class EditorAssistant {
         }), delay);
     }
 
+    setMode(mode) {
+        this.mode = mode;
+        this.$modeButtons.forEach((btn) => btn.classList.toggle('active', btn.dataset.mode === mode));
+    }
+
+    async uploadImport(file) {
+        if (!this.gameId)
+            return;
+        this.appendSystem(`Импортирую ${file.name}…`);
+        const form = new FormData();
+        form.append('file', file);
+        const response = await fetch(`${this.apiBase()}/import`, { method: 'POST', body: form });
+        const data = await response.json().catch(() => null);
+        if (!response.ok || !data?.success)
+            throw new Error(data?.error || `Import failed: HTTP ${response.status}`);
+
+        this.setMode('import');
+        const isDocx = data.kind === 'docx';
+        this.appendSystem(isDocx
+            ? `Импортировано из docx: ${data.sourcePath} (картинок: ${(data.images ?? []).length}), манифест: ${data.manifestPath}. Текст запроса подставлен ниже — отредактируйте при необходимости и нажмите «Отправить».`
+            : `Импортирован текст: ${data.sourcePath}. Текст запроса подставлен ниже — отредактируйте при необходимости и нажмите «Отправить».`);
+        if (this.$input) {
+            this.$input.value = isDocx
+                ? 'Реализуй игру по импортированному документу: прочитай misc/source.md целиком и misc/import-manifest.json. Картинки уже извлечены в misc/imported/, плейсхолдеры [IMAGE n] в source.md — места вставки. Сравни импортированные картинки с уже существующими ассетами игры (имена и контекст): где та же — используй существующий файл, где новая — зарегистрируй импортированную в bg/ или sprites/ через descriptor. Построй сцены по структуре текста, сохранив порядок картинок. В финале перечисли переиспользованные и новые картинки.'
+                : 'Реализуй игру по прикреплённому тексту misc/source.txt: прочитай его целиком, сравни с уже существующими ассетами игры (где картинка уже есть — используй существующий файл, где нужна новая — скажи об этом или скачай в интернет-режиме) и построй сцены по структуре текста. В финале опиши, что сделано.';
+            this.$input.focus();
+        }
+    }
+
     async send() {
         const text = this.$input?.value.trim() ?? '';
         if (!text || this.running || !this.gameId)
@@ -236,7 +277,7 @@ export class EditorAssistant {
         this.updateButtons();
 
         try {
-            const data = await Utils.fetchJSON(`${this.apiBase()}/runs`, { method: 'POST', body: { text, web: !!this.$webToggle?.checked, sessionId: this.activeSessionId } });
+            const data = await Utils.fetchJSON(`${this.apiBase()}/runs`, { method: 'POST', body: { text, web: !!this.$webToggle?.checked, sessionId: this.activeSessionId, mode: this.mode } });
             this.runId = data.run.runId;
             this.cursor = 0;
             this.schedulePoll(300);
@@ -403,6 +444,7 @@ export class EditorAssistant {
         this.$stopBtn?.classList.toggle('hidden', !this.running);
         this.$input?.toggleAttribute('disabled', this.running || !this.gameId);
         this.$webToggle?.toggleAttribute('disabled', this.running || !this.gameId);
+        this.$attachBtn?.toggleAttribute('disabled', this.running || !this.gameId);
         this.$toggleBtn?.classList.toggle('assistant-running', this.running);
     }
 }

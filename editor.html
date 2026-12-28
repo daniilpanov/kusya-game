@@ -95,7 +95,17 @@
                 </div>
                 <div id="assistantStatus" class="assistant-status hidden"></div>
                 <div class="assistant-compose">
-                    <label class="assistant-options"><input type="checkbox" id="assistantWebToggle"> 🌐 Интернет (поиск и скачивание ассетов)</label>
+                    <div class="assistant-options">
+                        <label><input type="checkbox" id="assistantWebToggle"> 🌐 Интернет</label>
+                        <span class="assistant-mode-group" id="assistantModeGroup">
+                            <button type="button" data-mode="general" class="active">Общий</button>
+                            <button type="button" data-mode="minigame">Мини-игра</button>
+                            <button type="button" data-mode="templates">Шаблоны</button>
+                            <button type="button" data-mode="story">Сюжет</button>
+                        </span>
+                        <button type="button" id="assistantAttachBtn" title="Прикрепить txt/docx с текстом игры">📎 Файл</button>
+                        <input type="file" id="assistantFileInput" accept=".txt" hidden>
+                    </div>
                     <textarea id="assistantInput" rows="3" placeholder="Что сделать с игрой?"></textarea>
                     <div class="assistant-actions">
                         <button id="assistantSendBtn" type="button">Отправить</button>
