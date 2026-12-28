@@ -47,6 +47,7 @@ All responses are JSON `{success, ...}` or `{success:false, error|errors:[...]}`
 | Upload background | `POST /api/games/{id}/assets` multipart `kind=background`, `name=<id>`, `file=@hall.png` → lands in `bg/`, registered |
 | Upload character sprite | multipart `kind=sprite`, `person=<id>`, `name=<emotion>`, `file=@smile.png` → `sprites/<person>/<emotion>.png`, registered (person created if new) |
 | Upload HTML template / styles | multipart `kind=template`, `slot=dialog\|choices\|sceneTitle\|styles`, `file=@x.html` → game root |
+| Upload embedded JS script | multipart `kind=script`, `name=<id>` (default: file stem), `file=@x.js` → `scripts/<id>.js`, registered in `[scripts]` |
 | Anything else | multipart `kind=misc`, `file=@...` → `misc/` |
 | Edit name/description | `POST /api/games/{id}/info` JSON `{"title": "...", "description": "..."}` |
 | Save a scene | `POST /api/games/{id}/scenes/{file}` JSON `{"content": "<full .act text>"}` (existing files only) |
@@ -66,7 +67,7 @@ as `config/info.json` exists):
 
 ```
 config/descriptor.toml   config/info.json
-scenes/*.ru.act          bg/            sprites/<person>/<emotion>.<ext>
+scenes/*.ru.act          scripts/*.js   bg/            sprites/<person>/<emotion>.<ext>
 misc/                    dialog_template.html
 choices_template.html    scene_title_template.html   styles.css
 ```
@@ -85,6 +86,9 @@ styles = "styles.css"
 choices = "choices_template.html"
 dialog = "dialog_template.html"
 sceneTitle = "scene_title_template.html"
+
+[scripts]
+maze_escape = "scripts/maze-escape.js"
 
 [scenes]
 [scenes.1]
@@ -168,6 +172,7 @@ Actions (args positional):
 - `setVar(name, expr)` / `addVar(name, expr)` — value is an expression
 - `cloneVar(oldName, newName)`
 - `addStats(statName, expr)`
+- `runScript(scriptId, ...args)` — blocking embedded JS script (see below); the scene waits until the script yields back
 - `end()` — back to the index page
 
 Expressions: numbers, `"strings"`, `true/false/null`, variables by name,
@@ -182,6 +187,54 @@ existing labels; unknown action names are errors; an action before the
 first `[label]` is an error; unbalanced parentheses are an error. The
 parser is strict — keep one action per line.
 
+### Embedded JS scripts
+
+A script is an ES module at `scripts/<id>.js` (descriptor `[scripts]`),
+exporting **exactly** `up(ctx)`, `down(ctx)`, `run(ctx, yieldBack)`
+(all may be async). Lifecycle: `up` → `run` → (script calls
+`yieldBack()` or its `run` promise settles) → `down` exactly once.
+From a scene: `runScript(maze_escape)` — blocking; while it runs, clicks
+go to the script, not the scene. Nested scripts are rejected.
+
+`ctx = {game, resources, scriptId, runId, args, restoredState, root, signal, save}`:
+
+- `game` — the full Game instance (variables/stats/persons/backgrounds,
+  `handlersMap.action_*`, `expressionsParser`). Engine choices are not
+  promise-based: inside a script, render your own buttons.
+- `root` — a div on the script layer (above the background, under the
+  persons; transparent, click-through — mark interactive elements with
+  class `script-interactive`). Create canvases/buttons freely; the
+  engine clears `root` after `down`.
+- `signal` — AbortSignal for the run; listeners registered with
+  `{signal}` are removed automatically at finish. Still cancel timers,
+  rAF loops and observers in `down`.
+- `save(state)` — JSON-serializable state into the progress checkpoint
+  (written immediately). On reload mid-script the group re-executes and
+  `up` receives the slot as `ctx.restoredState` (null when fresh) —
+  rebuilding the exact step is the script's job; `down` does not run on
+  page reload, so `up` must be idempotent. A finished script's slot is
+  cleared by the engine.
+
+Validation: the editor imports the file and checks the three exports
+**before** upload (top-level code executes in the editor page — keep it
+pure definitions), and the game preloads/validates every `[scripts]`
+entry at start (a broken module is a fatal load error). Scripts never
+execute in the editor preview; in the stage snapshot they are no-ops.
+
+Resources (`ctx.resources` = `game.resources`): ByPath from the game
+root — `url`, `loadImageByPath`/`loadAudioByPath`/`loadVideoByPath`
+(`{clone:true}` for a fresh element), `loadJSONByPath` (fresh object
+per call), `loadTextByPath`, `loadScriptModuleByPath`,
+`preloadByPath` (type by extension). ById through the descriptor —
+`loadImageById('1')` background, `loadImageById('vi.smile')` sprite,
+`loadScriptModuleById`, plus `backgroundUrlById` / `spriteUrlById` /
+`scriptUrlById` / `sceneUrlById` / `templateUrlById` / `urlById(kind,id)`.
+Both modes share one cache per resolved URL. Catalogs:
+`backgrounds()`/`persons()`/`scripts()`/`scenes()`/`templates()` →
+`{id, path}` entries. `misc/` is not registered — audio/video/JSON/text
+are ByPath-only by exact path. Reference example: the demo game's
+`scripts/maze-escape.js`, wired into scene 1's perfect path.
+
 ## Workflow: description → playable game
 
 1. **Read the brief.** Extract: title, premise, characters (names,
@@ -190,7 +243,7 @@ parser is strict — keep one action per line.
 2. **Create the game** via API (`POST /api/games`) or scaffold the folder
    above locally with copied demo templates.
 3. **Place assets.** Upload each image with its kind (background /
-   sprite with person+emotion / template / misc) so it registers itself;
+   sprite with person+emotion / template / script / misc) so it registers itself;
    locally, put files in `bg/`, `sprites/<person>/`, `misc/` and add the
    matching descriptor entries yourself.
 4. **Register cast and stats.** Persons and their emotions, stats —
