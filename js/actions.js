@@ -181,15 +181,16 @@ export const createHandlersMap = () => ({
             w.appendChild(this.templates.sceneTitle.render({ title: interpolated }));
         }
     },
-    action_gotoNextScene() {
+    _switchToScene(sceneKey) {
         this.templateWrappers.dialog?.classList.remove("active");
         this.templateWrappers.choices?.classList.remove("active");
-        return this.loadSceneByKeyIndex(this.currentSceneKeyIndex + 1).then(() => this.doNextActionsGroup());
+        return this.loadSceneByKey(sceneKey).then(() => this.doNextActionsGroup());
+    },
+    action_gotoNextScene() {
+        return this.handlersMap._switchToScene(this.sortedSceneKeys[this.currentSceneKeyIndex + 1]);
     },
     action_gotoScene([ sceneKey ]) {
-        this.templateWrappers.dialog?.classList.remove("active");
-        this.templateWrappers.choices?.classList.remove("active");
-        return this.loadSceneByKey(sceneKey);
+        return this.handlersMap._switchToScene(sceneKey);
     },
     async action_runScript([ scriptId, ...args ]) {
         return this._runEmbeddedScript(String(scriptId), args);

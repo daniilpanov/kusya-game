@@ -255,7 +255,10 @@ const makeController = (content, actionsHandler, onActionError = undefined) =>
             sceneTitle: { render: data => { rendered.title.push(data); return {}; } },
         },
         bgWrapper: { innerHTML: '', appendChild() {} },
-        loadSceneByKey(key) { this._loadedSceneKey = key; },
+        sortedSceneKeys: ['1', '2'],
+        currentSceneKeyIndex: 0,
+        loadSceneByKey(key) { this._loadedSceneKey = key; return Promise.resolve(); },
+        doNextActionsGroup() { this._nextGroupCalls = (this._nextGroupCalls ?? 0) + 1; },
     };
     // Mirror Game's binding so delegated this.handlersMap.* calls keep `this`.
     gameStub.handlersMap = Object.fromEntries(
@@ -309,15 +312,24 @@ const makeController = (content, actionsHandler, onActionError = undefined) =>
     assert.equal(gameStub.templateWrappers.choices.classList.contains('active'), false);
     assert.equal(gameStub.templateWrappers.sceneTitle.classList.contains('inactive'), false);
 
-    // gotoScene clears dialog/choices overlays before loading, like
-    // gotoNextScene does, so the previous scene's dialog cannot leak
-    // into the first group of the new scene.
+    // gotoScene clears dialog/choices overlays, loads the scene and
+    // starts its first group (shared _switchToScene with gotoNextScene),
+    // so the previous scene's dialog cannot leak into the new scene and
+    // the player is not left on a blank stage waiting for a click.
     gameStub.templateWrappers.dialog.classList.add('active');
     gameStub.templateWrappers.choices.classList.add('active');
-    handlers.action_gotoScene(['2']);
+    await handlers.action_gotoScene(['2']);
     assert.equal(gameStub._loadedSceneKey, '2');
+    assert.equal(gameStub._nextGroupCalls, 1);
     assert.equal(gameStub.templateWrappers.dialog.classList.contains('active'), false);
     assert.equal(gameStub.templateWrappers.choices.classList.contains('active'), false);
+
+    // gotoNextScene goes through the same switch with the next sorted key.
+    gameStub.templateWrappers.dialog.classList.add('active');
+    await handlers.action_gotoNextScene();
+    assert.equal(gameStub._loadedSceneKey, '2');
+    assert.equal(gameStub._nextGroupCalls, 2);
+    assert.equal(gameStub.templateWrappers.dialog.classList.contains('active'), false);
 }
 
 // --- movePersonSprite: never-shown person appears, hidden stays hidden ---
