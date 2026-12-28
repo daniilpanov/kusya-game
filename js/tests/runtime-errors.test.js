@@ -255,6 +255,7 @@ const makeController = (content, actionsHandler, onActionError = undefined) =>
             sceneTitle: { render: data => { rendered.title.push(data); return {}; } },
         },
         bgWrapper: { innerHTML: '', appendChild() {} },
+        loadSceneByKey(key) { this._loadedSceneKey = key; },
     };
     // Mirror Game's binding so delegated this.handlersMap.* calls keep `this`.
     gameStub.handlersMap = Object.fromEntries(
@@ -307,6 +308,16 @@ const makeController = (content, actionsHandler, onActionError = undefined) =>
     assert.equal(gameStub.templateWrappers.dialog.classList.contains('active'), false);
     assert.equal(gameStub.templateWrappers.choices.classList.contains('active'), false);
     assert.equal(gameStub.templateWrappers.sceneTitle.classList.contains('inactive'), false);
+
+    // gotoScene clears dialog/choices overlays before loading, like
+    // gotoNextScene does, so the previous scene's dialog cannot leak
+    // into the first group of the new scene.
+    gameStub.templateWrappers.dialog.classList.add('active');
+    gameStub.templateWrappers.choices.classList.add('active');
+    handlers.action_gotoScene(['2']);
+    assert.equal(gameStub._loadedSceneKey, '2');
+    assert.equal(gameStub.templateWrappers.dialog.classList.contains('active'), false);
+    assert.equal(gameStub.templateWrappers.choices.classList.contains('active'), false);
 }
 
 // --- movePersonSprite: never-shown person appears, hidden stays hidden ---

@@ -187,6 +187,8 @@ export const createHandlersMap = () => ({
         return this.loadSceneByKeyIndex(this.currentSceneKeyIndex + 1).then(() => this.doNextActionsGroup());
     },
     action_gotoScene([ sceneKey ]) {
+        this.templateWrappers.dialog?.classList.remove("active");
+        this.templateWrappers.choices?.classList.remove("active");
         return this.loadSceneByKey(sceneKey);
     },
     async action_runScript([ scriptId, ...args ]) {
