@@ -5,7 +5,8 @@ $uri = parse_url($_SERVER['REQUEST_URI'], PHP_URL_PATH);
 
 if (preg_match('#^/api/games/?$#', $uri) || preg_match('#^/api/games/[^/]+/?$#', $uri))
     require __DIR__ . '/api/games.php';
-elseif (preg_match('#^/api/games/([^/]+)/scenes/([^/]+)/?$#', $uri))
+elseif (preg_match('#^/api/games/([^/]+)/scenes/?$#', $uri)
+    || preg_match('#^/api/games/([^/]+)/scenes/([^/]+)/?$#', $uri))
     require __DIR__ . '/api/scene.php';
 elseif (preg_match('#^/api/games/([^/]+)/(info|duplicate|archive|assets|download-templates)/?$#', $uri))
     require __DIR__ . '/api/game.php';

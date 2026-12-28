@@ -11,6 +11,7 @@ RewriteRule ^api/games/?$ api/games.php [QSA,L]
 RewriteRule ^api/games/([^/]+)/?$ api/games.php [QSA,L]
 
 # Scenes
+RewriteRule ^api/games/([^/]+)/scenes/?$ api/scene.php [QSA,L]
 RewriteRule ^api/games/([^/]+)/scenes/([^/]+)/?$ api/scene.php [QSA,L]
 
 # AI assistant (OpenCode runs)
