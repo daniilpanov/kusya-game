@@ -51,6 +51,7 @@ All responses are JSON `{success, ...}` or `{success:false, error|errors:[...]}`
 | Anything else | multipart `kind=misc`, `file=@...` → `misc/` |
 | Edit name/description | `POST /api/games/{id}/info` JSON `{"title": "...", "description": "..."}` |
 | Save a scene | `POST /api/games/{id}/scenes/{file}` JSON `{"content": "<full .act text>"}` (existing files only) |
+| AI assistant (human-facing) | Editor header button «🤖 Ассистент»: server-side OpenCode + scoped MCP tools, limited to the selected game's files, snapshot + rollback per run (`api/assistant.php`). The panel internet toggle (`web: true` per run) additionally enables websearch, https-only webfetch and the SSRF-guarded media-only `download_file` MCP tool; shell stays denied in both modes. Agents building games through this API do not need it. |
 | Duplicate game | `POST /api/games/{id}/duplicate` JSON `{"newId":"...","title":"..."}` |
 | Download whole game | `GET /api/games/{id}/archive?format=zip\|tar.gz&scope=all\|assets` |
 | Download chosen templates | `POST /api/games/{id}/download-templates` JSON `{"files":["dialog_template.html"]}` |
@@ -140,8 +141,7 @@ instead of writing markup from scratch. Minimal shapes:
 
 Class names inside templates are free; appearance lives in the
 registered `styles.css` (`[templates] styles`).
-
-**Narrow-screen safety:** most players open games on phones, so
+<**Narrow-screen safety:** most players open games on phones, so
 templates must wrap at ~360px wide. Text blocks get
 `overflow-wrap: anywhere; hyphens: auto`, flex/grid children that hold
 text get `min-width: 0`, and buttons/blocks never use bare fixed
@@ -231,6 +231,24 @@ exporting **exactly** `up(ctx)`, `down(ctx)`, `run(ctx, yieldBack)`
 From a scene: `runScript(maze_escape)` — blocking; while it runs, clicks
 go to the script, not the scene. Nested scripts are rejected.
 
+Skeleton:
+
+```js
+export function up(ctx) {
+  // initial state; on reload ctx.restoredState is what save() stored
+}
+export function run(ctx, yieldBack) {
+  // your mini-game in ctx.root; finish via yieldBack() or by returning
+}
+export function down(ctx) {
+  // cleanup: timers, rAF loops, observers, listeners
+}
+```
+
+Keep top-level code to pure definitions — the editor imports the
+module to validate exports before upload, so top-level side effects
+would run in the editor page.
+
 `ctx = {game, resources, scriptId, runId, args, restoredState, root, signal, save}`:
 
 - `game` — the full Game instance (variables/stats/persons/backgrounds,
@@ -267,8 +285,7 @@ per call), `loadTextByPath`, `loadScriptModuleByPath`,
 Both modes share one cache per resolved URL. Catalogs:
 `backgrounds()`/`persons()`/`scripts()`/`scenes()`/`templates()` →
 `{id, path}` entries. `misc/` is not registered — audio/video/JSON/text
-are ByPath-only by exact path. Reference example: the demo game's
-`scripts/maze-escape.js`, wired into scene 1's perfect path.
+are ByPath-only by exact path.
 
 ## Workflow: description → playable game
 
@@ -298,6 +315,11 @@ are ByPath-only by exact path. Reference example: the demo game's
    by the import validator or the fatal overlay text.
 8. **Package** when done: `GET /api/games/{id}/archive` (zip or tar.gz),
    or assemble a zip yourself for the import endpoint to re-check.
+
+> Note: the editor also has an «🤖 Ассистент» panel (OpenCode + MCP tools
+> scoped strictly to the selected game, with a pre-run snapshot and
+> rollback). It runs its own `validate_game` at the end of each run, but
+> the checklist below still applies before declaring a game done.
 
 ## Validation checklist (before declaring done)
 

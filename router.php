@@ -9,5 +9,7 @@ elseif (preg_match('#^/api/games/([^/]+)/scenes/([^/]+)/?$#', $uri))
     require __DIR__ . '/api/scene.php';
 elseif (preg_match('#^/api/games/([^/]+)/(info|duplicate|archive|assets|download-templates)/?$#', $uri))
     require __DIR__ . '/api/game.php';
+elseif (preg_match('#^/api/games/([^/]+)/assistant(/.*)?$#', $uri))
+    require __DIR__ . '/api/assistant.php';
 else
     return false; // serve the requested static file as-is

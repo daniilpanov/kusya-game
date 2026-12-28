@@ -45,6 +45,7 @@
             <button id="duplicateGameBtn" type="button" disabled title="Дублировать игру">⧉ Дублировать</button>
             <button id="archiveGameBtn" type="button" disabled title="Скачать игру архивом (.zip)">⤓ Архив</button>
             <button id="deleteGameBtn" type="button" disabled title="Удалить игру безвозвратно">🗑 Удалить</button>
+            <button id="assistantToggleBtn" type="button" disabled title="ИИ-ассистент: работает только с файлами выбранной игры">🤖 Ассистент</button>
         </div>
     </header>
 
@@ -79,6 +80,25 @@
                 </div>
                 <div id="panelFlowInfo" class="flow-info hidden"></div>
                 <div id="panelFlowCanvas" tabindex="0"></div>
+            </aside>
+            <aside id="assistantPanel" class="assistant-panel hidden" aria-label="ИИ-ассистент">
+                <div class="assistant-head">
+                    <span>🤖 Ассистент <span id="assistantGameLabel" class="assistant-game-label"></span></span>
+                    <button id="assistantCloseBtn" type="button" title="Закрыть">✕</button>
+                </div>
+                <div id="assistantLog" class="assistant-log">
+                    <div class="assistant-msg assistant-msg-system">Ассистент работает с файлами выбранной игры (OpenCode + MCP-инструменты только по этой игре). Опишите задачу, например: «Добавь сцену, где герой находит ключ».</div>
+                </div>
+                <div id="assistantStatus" class="assistant-status hidden"></div>
+                <div class="assistant-compose">
+                    <label class="assistant-options"><input type="checkbox" id="assistantWebToggle"> 🌐 Интернет (поиск и скачивание ассетов)</label>
+                    <textarea id="assistantInput" rows="3" placeholder="Что сделать с игрой?"></textarea>
+                    <div class="assistant-actions">
+                        <button id="assistantSendBtn" type="button">Отправить</button>
+                        <button id="assistantStopBtn" type="button" class="hidden">Стоп</button>
+                        <button id="assistantRollbackBtn" type="button" class="hidden">↩ Откатить изменения</button>
+                    </div>
+                </div>
             </aside>
         </div>
         <div id="stageTimeline" class="stage-timeline"></div>
