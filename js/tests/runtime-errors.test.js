@@ -549,4 +549,48 @@ const makeController = (content, actionsHandler, onActionError = undefined) =>
     Game.prototype._resetStagePersons.call({});
 }
 
+// --- Choice click during typing is not swallowed ---
+
+{
+    const makeStub = ({ typerActive }) => {
+        const calls = { interrupted: 0, advanced: 0 };
+        const stub = {
+            scriptRunner: null,
+            needClickButton: true,
+            variables: {},
+            _isActiveBackgroundProcesses: () => typerActive,
+            _interruptActiveBackgroundProcesses: () => { calls.interrupted++; },
+            doNextActionsGroup: () => { calls.advanced++; },
+        };
+        return { stub, calls };
+    };
+
+    // Variant click while the question is still typing: stored + advances.
+    {
+        const { stub, calls } = makeStub({ typerActive: true });
+        Game.prototype.tryDoNextActionsGroup.call(stub, true, { eventChoiceId: 'way', eventChoiceVariant: 'sea' });
+        assert.equal(stub.variables.way, 'sea');
+        assert.equal(calls.interrupted, 1);
+        assert.equal(calls.advanced, 1);
+    }
+
+    // Plain click while typing: only finishes typing, no advance.
+    {
+        const { stub, calls } = makeStub({ typerActive: true });
+        stub.needClickButton = false;
+        Game.prototype.tryDoNextActionsGroup.call(stub, false);
+        assert.equal(calls.interrupted, 1);
+        assert.equal(calls.advanced, 0);
+    }
+
+    // Variant click after typing finished: stores + advances as before.
+    {
+        const { stub, calls } = makeStub({ typerActive: false });
+        Game.prototype.tryDoNextActionsGroup.call(stub, true, { eventChoiceId: 'way', eventChoiceVariant: 'forest' });
+        assert.equal(stub.variables.way, 'forest');
+        assert.equal(calls.interrupted, 0);
+        assert.equal(calls.advanced, 1);
+    }
+}
+
 console.log('All runtime error tests passed!');

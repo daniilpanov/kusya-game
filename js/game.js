@@ -478,10 +478,19 @@ export class Game {
         if (this.needClickButton && !isButtonClicked)
             return;
 
-        if (this._isActiveBackgroundProcesses())
-            return this._interruptActiveBackgroundProcesses();
+        const hasChoice = !!(eventChoiceId && eventChoiceVariant);
 
-        if (eventChoiceId && eventChoiceVariant)
+        // A click while text is typing only finishes the typing — except a
+        // choice-button click, which must not be swallowed: buttons are
+        // already visible while the question types, so store the variant
+        // and advance instead of silently dropping the selection.
+        if (this._isActiveBackgroundProcesses()) {
+            this._interruptActiveBackgroundProcesses();
+            if (!hasChoice)
+                return;
+        }
+
+        if (hasChoice)
             this.variables[eventChoiceId] = eventChoiceVariant;
 
         return this.doNextActionsGroup();
