@@ -169,6 +169,8 @@ export const createHandlersMap = () => ({
         person.hide();
     },
     action_showTitle([ title ]) {
+        this.templateWrappers.dialog?.classList.remove("active");
+        this.templateWrappers.choices?.classList.remove("active");
         this.templateWrappers.sceneTitle?.classList.remove("inactive");
 
         const interpolated = interpolateText(title, this.expressionsParser);

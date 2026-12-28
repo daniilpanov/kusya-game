@@ -218,7 +218,14 @@ const makeController = (content, actionsHandler, onActionError = undefined) =>
 {
     const variables = { bonus: 5, name: 'Ann' };
     const rendered = { dialog: [], choices: [], title: [] };
-    const classListStub = () => ({ add() {}, remove() {} });
+    const classListStub = () => {
+        const classes = new Set();
+        return {
+            add: (name) => classes.add(name),
+            remove: (name) => classes.delete(name),
+            contains: (name) => classes.has(name),
+        };
+    };
     const makePerson = name => ({
         name,
         visible: false,
@@ -291,6 +298,15 @@ const makeController = (content, actionsHandler, onActionError = undefined) =>
     const titleResult = handlers.action_showTitle(['Chapter {bonus}']);
     assert.equal(titleResult, undefined);
     assert.deepEqual(rendered.title.at(-1), { title: 'Chapter 5' });
+
+    // Overlays are exclusive (mirrors the stage-state reducer): showing a
+    // title hides a live dialog/choices instead of rendering over it.
+    gameStub.templateWrappers.dialog.classList.add('active');
+    gameStub.templateWrappers.choices.classList.add('active');
+    handlers.action_showTitle(['Next chapter']);
+    assert.equal(gameStub.templateWrappers.dialog.classList.contains('active'), false);
+    assert.equal(gameStub.templateWrappers.choices.classList.contains('active'), false);
+    assert.equal(gameStub.templateWrappers.sceneTitle.classList.contains('inactive'), false);
 }
 
 // --- movePersonSprite: never-shown person appears, hidden stays hidden ---
