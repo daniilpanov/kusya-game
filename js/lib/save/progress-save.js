@@ -9,8 +9,13 @@
 // A checkpoint is captured at the START of each action group (before the
 // group runs): restoring it reapplies the visuals and variables exactly
 // as they were and re-executes that group, so no action is applied twice.
+//
+// v2 adds embedded-script state slots: scripts: { [runId]: { scriptId,
+// state } } where state is a JSON value the script saved via ctx.save().
+// Restoring replays the group and hands the slot back to the script's
+// up() as restoredState; a script that finished clears its slot.
 
-export const PROGRESS_VERSION = 1;
+export const PROGRESS_VERSION = 2;
 
 const storageKeyFor = gameResource => `kusya-progress:v${PROGRESS_VERSION}:${gameResource}`;
 
@@ -34,6 +39,39 @@ const isScalar = value =>
 const isFiniteNumber = value => typeof value === 'number' && Number.isFinite(value);
 
 const clamp01 = value => Math.min(1, Math.max(0, value));
+
+const JSON_INVALID = Symbol('json-invalid');
+
+// Deep-clone a JSON value (null/string/boolean/finite number/array/plain
+// object). Anything else — functions, undefined, cycles are impossible
+// after JSON.parse but possible pre-save — makes the whole value invalid.
+function sanitizeJsonValue(value, depth = 0) {
+    if (depth > 100)
+        return JSON_INVALID;
+    if (isScalar(value))
+        return value;
+    if (Array.isArray(value)) {
+        const out = [];
+        for (const item of value) {
+            const clean = sanitizeJsonValue(item, depth + 1);
+            if (clean === JSON_INVALID)
+                return JSON_INVALID;
+            out.push(clean);
+        }
+        return out;
+    }
+    if (isPlainObject(value)) {
+        const out = {};
+        for (const [key, item] of Object.entries(value)) {
+            const clean = sanitizeJsonValue(item, depth + 1);
+            if (clean === JSON_INVALID)
+                return JSON_INVALID;
+            out[key] = clean;
+        }
+        return out;
+    }
+    return JSON_INVALID;
+}
 
 // Validate/sanitize an untrusted stored shape. Structural fields must be
 // present and sane (otherwise the whole checkpoint is rejected); loose
@@ -82,6 +120,19 @@ export function validateProgress(state, gameResource) {
         }
     }
 
+    const scripts = {};
+    if (isPlainObject(state.scripts)) {
+        for (const [runId, entry] of Object.entries(state.scripts)) {
+            if (!isPlainObject(entry)
+                || typeof entry.scriptId !== 'string' || !entry.scriptId
+                || !('state' in entry))
+                continue;
+            const cleanState = sanitizeJsonValue(entry.state);
+            if (cleanState !== JSON_INVALID)
+                scripts[runId] = { scriptId: entry.scriptId, state: cleanState };
+        }
+    }
+
     return {
         version: PROGRESS_VERSION,
         gameResource: state.gameResource,
@@ -91,6 +142,7 @@ export function validateProgress(state, gameResource) {
         stats,
         background: typeof state.background === 'string' ? state.background : null,
         persons,
+        scripts,
         savedAt: isFiniteNumber(state.savedAt) ? state.savedAt : 0,
     };
 }
