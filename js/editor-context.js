@@ -29,6 +29,11 @@ export function buildEditorContext(descriptor, gameResource) {
             url: assetURL(gameResource, bg.src),
         })),
         scenes: listEntries(descriptor.scenes).map(([id]) => id),
+        scripts: listEntries(descriptor.scripts).map(([id, path]) => ({
+            id,
+            path: path ?? null,
+            url: assetURL(gameResource, path),
+        })),
     };
 }
 
