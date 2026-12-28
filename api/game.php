@@ -234,7 +234,8 @@ function archiveGame(string $gameId): void
         if ($scope === 'assets'
             && !str_starts_with($rel, 'bg/')
             && !str_starts_with($rel, 'sprites/')
-            && !str_starts_with($rel, 'misc/'))
+            && !str_starts_with($rel, 'misc/')
+            && !str_starts_with($rel, 'scripts/'))
             continue;
         $files[] = [$path, $rel];
     }
@@ -326,7 +327,7 @@ function uploadAsset(string $gameId): void
     $dir = requireGameDir($gameId);
 
     $kind = preg_replace('/[^a-z]/', '', strtolower((string) ($_POST['kind'] ?? '')));
-    if (!in_array($kind, ['background', 'sprite', 'template', 'misc'], true))
+    if (!in_array($kind, ['background', 'sprite', 'template', 'script', 'misc'], true))
         throw new Exception('Invalid asset kind', 400);
 
     $file = $_FILES['file'] ?? null;
@@ -393,6 +394,16 @@ function uploadAsset(string $gameId): void
             $registered = ['template' => $slot];
             break;
 
+        case 'script':
+            if ($ext !== 'js')
+                throw new Exception('Script must be a .js file', 400);
+            $scriptId = sanitizeSegment((string) ($_POST['name'] ?? '')) ?: $stem;
+            if ($scriptId === '')
+                throw new Exception('Script id is required', 400);
+            $relPath = 'scripts/' . $scriptId . '.js';
+            $registered = ['script' => $scriptId];
+            break;
+
         default: // misc
             $allowed = ['png', 'jpg', 'jpeg', 'webp', 'gif', 'svg', 'mp3', 'ogg', 'wav', 'mp4', 'webm', 'txt', 'json', 'html', 'css'];
             if (!in_array($ext, $allowed, true))
@@ -440,6 +451,10 @@ function uploadAsset(string $gameId): void
     } elseif ($kind === 'template') {
         $sections = descriptorLoad($descriptorPath);
         descriptorSetValue($sections, ['templates'], $registered['template'], $relPath);
+        descriptorSave($descriptorPath, $sections);
+    } elseif ($kind === 'script') {
+        $sections = descriptorLoad($descriptorPath);
+        descriptorSetValue($sections, ['scripts'], $registered['script'], $relPath);
         descriptorSave($descriptorPath, $sections);
     }
 

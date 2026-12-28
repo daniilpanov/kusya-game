@@ -215,6 +215,10 @@ export function applyActionToStage(state, action, context = {}) {
             state.overlay = { kind: 'title', title: String(title ?? '') };
             break;
         }
+        case 'runScript':
+            // Embedded scripts are opaque to the stage snapshot: they are
+            // not executed in the editor preview and model no visuals.
+            break;
         default:
             break;
     }

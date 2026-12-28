@@ -4,6 +4,9 @@ choices = "choices_template.html"
 dialog = "dialog_template.html"
 sceneTitle = "scene_title_template.html"
 
+[scripts]
+maze_escape = "scripts/maze-escape.js"
+
 
 [scenes]
 [scenes.1]

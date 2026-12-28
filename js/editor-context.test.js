@@ -10,6 +10,7 @@ const descriptor = {
     templates: { styles: 'styles.css', dialog: 'dialog_template.html', choices: 'choices_template.html' },
     scenes: { 1: { RU: 'scenes/1.ru.act' }, 2: { RU: 'scenes/2.ru.act' } },
     backgrounds: { 1: { src: 'bg/bg1.png' }, 2: { src: 'bg/bg2.png' } },
+    scripts: { clicker: 'scripts/clicker.js' },
     persons: {
         vi: { name: 'Vi', sprites: { default: 'sprites/vi/def.png', smile: 'sprites/vi/smile.png' } },
         bob: { sprites: { default: 'sprites/bob.png' } },
@@ -25,6 +26,9 @@ assert.deepEqual(context.templates, {
     choices: 'resources/games/game_1_demo/choices_template.html',
 });
 assert.deepEqual(context.scenes, ['1', '2']);
+assert.deepEqual(context.scripts, [
+    { id: 'clicker', path: 'scripts/clicker.js', url: 'resources/games/game_1_demo/scripts/clicker.js' },
+]);
 assert.deepEqual(context.backgrounds, [
     { id: '1', url: 'resources/games/game_1_demo/bg/bg1.png' },
     { id: '2', url: 'resources/games/game_1_demo/bg/bg2.png' },

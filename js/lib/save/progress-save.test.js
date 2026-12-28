@@ -36,7 +36,7 @@ const baseState = () => ({
     assert.equal(hasProgress('game_a', storage), true);
 
     const loaded = loadProgress('game_a', storage);
-    assert.equal(loaded.version, 1);
+    assert.equal(loaded.version, 2);
     assert.equal(loaded.gameResource, 'game_a');
     assert.equal(loaded.sceneKey, '1');
     assert.equal(loaded.groupIndex, 3);
@@ -57,19 +57,19 @@ const baseState = () => ({
 {
     // malformed stored data is rejected wholesale, not crashed on
     const storage = makeStorage();
-    const key = 'kusya-progress:v1:game_a';
-    for (const raw of ['not json', '[]', '{"version":99}', '{"version":1,"gameResource":"game_a"}']) {
+    const key = 'kusya-progress:v2:game_a';
+    for (const raw of ['not json', '[]', '{"version":99}', '{"version":2,"gameResource":"game_a"}', '{"version":1,"gameResource":"game_a","sceneKey":"1","groupIndex":0}']) {
         storage.data.set(key, raw);
         assert.equal(loadProgress('game_a', storage), null, `rejects: ${raw}`);
     }
-    storage.data.set(key, JSON.stringify({ ...baseState(), version: 1, gameResource: 'other' }));
+    storage.data.set(key, JSON.stringify({ ...baseState(), version: 2, gameResource: 'other' }));
     assert.equal(loadProgress('game_a', storage), null, 'gameResource mismatch rejected');
 }
 
 {
     // loose collections are sanitized entry by entry
     const cleaned = validateProgress({
-        version: 1,
+        version: 2,
         gameResource: 'g',
         sceneKey: '1',
         groupIndex: 0,
@@ -102,6 +102,32 @@ const baseState = () => ({
     // no storage at all (e.g. Node without localStorage) is fine too
     assert.equal(saveProgress('game_a', baseState(), null), false);
     assert.equal(loadProgress('game_a', null), null);
+}
+
+{
+    // embedded-script state slots round-trip; malformed slots drop out alone
+    const storage = makeStorage();
+    const state = {
+        ...baseState(),
+        scripts: {
+            '1:4:0': { scriptId: 'clicker', state: { count: 3, flags: [true, null], nested: { ok: 1 } } },
+            '1:5:0': { scriptId: 'other', state: null },
+            'bad-id': { scriptId: 42, state: {} },
+            'bad-state': { scriptId: 'x', state: { fn: () => 1 } },
+            'no-state': { scriptId: 'x' },
+            'not-object': 'clicker',
+        },
+    };
+    assert.equal(saveProgress('game_a', state, storage), true);
+
+    const loaded = loadProgress('game_a', storage);
+    assert.deepEqual(loaded.scripts, {
+        '1:4:0': { scriptId: 'clicker', state: { count: 3, flags: [true, null], nested: { ok: 1 } } },
+        '1:5:0': { scriptId: 'other', state: null },
+    });
+
+    // a checkpoint without scripts normalizes to an empty slot map
+    assert.deepEqual(validateProgress({ ...baseState(), version: 2, gameResource: 'g' }, 'g').scripts, {});
 }
 
 console.log('All progress-save tests passed!');

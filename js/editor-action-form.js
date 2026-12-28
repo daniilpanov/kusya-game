@@ -26,6 +26,8 @@ function descriptorSelectOptions(kind, descriptor, ast) {
         case 'stat':
             return Object.entries(desc.stats ?? {})
                 .map(([key, stat]) => ({ value: key, label: stat.name || key }));
+        case 'script':
+            return Object.keys(desc.scripts ?? {}).map(key => ({ value: key, label: key }));
         case 'sceneTarget':
             return Object.keys(desc.scenes ?? {}).sort()
                 .map(key => ({ value: key, label: `Сцена "${key}"` }));

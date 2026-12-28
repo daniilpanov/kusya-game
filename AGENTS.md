@@ -23,6 +23,10 @@ js/
 ├── editor-context.js — buildEditorContext: ресурсы игры (persons/backgrounds/templates) с URL для превью
 ├── person.js       — PersonController: спрайты персонажей
 ├── typer-extension.js — TyperExtension: печатающийся текст для слотов шаблонов (typeText рендерера)
+├── resource-manager.js — ResourceManager: ассеты игры по путям и id для движка и скриптов (кэш, каталоги дескриптора)
+├── scripts/
+│   ├── script-module.js — валидация контракта встраиваемых скриптов (up/down/run) и загрузка модулей с кэшем
+│   └── script-runner.js — жизненный цикл встраиваемого скрипта (ctx, yieldBack, down, root/signal/save)
 └── lib/
     ├── act/act-parser.js          — ActParser: парсер .act-файлов → AST { groups }; статический ActParser.parseArgs()
     ├── act/act-serializer.js      — ActSerializer: AST → текст .act (round-trip к парсеру)
@@ -68,7 +72,7 @@ import { ActParser } from '#/lib/act/act-parser.js';
 
 Модель исполнения: группы — строго последовательно, экшны внутри группы — тоже последовательно, в порядке записи (v2-семантика: префикс группы эквивалентен состоянию сцены, что использует Live-редактор). Упавший экшн не прерывает группу (см. ниже).
 
-Сохранение прогресса: чекпоинт в localStorage пишется в начале каждой группы (сцена, индекс группы, переменные, статы, фон, видимые персонажи с позициями — `lib/save/progress-save.js`); при загрузке игры чекпоинт восстанавливается (курсор ставится перед сохранённой группой, группа переисполняется из сохранённого состояния, эффекты не применяются дважды; визуальное состояние применяется при первом переходе после загрузки, когда спрайты уже в DOM и получили класс `hidden` — иначе восстановленные персонажи пропадают, если группа не показывает их заново). `end()` и «Начать заново» в паузе чекпоинт очищают; на главной карточка с чекпоинтом предлагает «Продолжить». Куки не используются: прогресс не уходит по сети и ограничен только квотой storage.
+Сохранение прогресса: чекпоинт в localStorage пишется в начале каждой группы (сцена, индекс группы, переменные, статы, фон, видимые персонажи с позициями — `lib/save/progress-save.js`); при загрузке игры чекпоинт восстанавливается (курсор ставится перед сохранённой группой, группа переисполняется из сохранённого состояния, эффекты не применяются дважды; визуальное состояние применяется при первом переходе после загрузки, когда спрайты уже в DOM и получили класс `hidden` — иначе восстановленные персонажи пропадают, если группа не показывает их заново). Чекпоинт v2 дополнительно хранит слоты состояния встраиваемых скриптов (`scripts: {runId: {scriptId, state}}`): живой `ctx.save()` скрипта сразу переписывает чекпоинт, а при восстановлении группа переисполняется и скрипт получает свой слот в `up()` как `restoredState`; завершившийся скрипт свой слот очищает. `end()` и «Начать заново» в паузе чекпоинт очищают; на главной карточка с чекпоинтом предлагает «Продолжить». Куки не используются: прогресс не уходит по сети и ограничен только квотой storage.
 
 Политика ошибок:
 - **Упавшая нода не мешает соседним**: исключение (sync или async) изолируется, репортится через `onActionError({ sceneKey, groupKey, action, error })` (дефолт — `console.error` с контекстом), группа завершается, игра продолжается.
@@ -149,6 +153,7 @@ action_addVar([ varName, value ])        // value вычисляется как 
 action_addStats([ statName, value ])     // value вычисляется как выражение
 action_movePersonSprite([ personSprite, x, y ])   // позиция; никогда не показанный персонаж появляется, скрытый раньше остаётся скрыт
 action_showPersonSprite([ personSprite, hideAllOther?, x?, y? ])
+action_runScript([ scriptId, ...args ])  // блокирующий запуск встраиваемого скрипта (см. «Встраиваемые JS-скрипты»)
 action_end()                             // редирект на главную
 ```
 
@@ -179,6 +184,27 @@ const parser = new ExpressionsParser({
 });
 const result = parser.evaluate(); // число, строка или boolean
 ```
+
+---
+
+## Встраиваемые JS-скрипты (`js/scripts/`, `js/resource-manager.js`)
+
+Скрипт — ES-модуль `scripts/<id>.js` игры (секция дескриптора `[scripts] <id> = "scripts/<id>.js"`), экспортирующий **ровно** три функции: `up(ctx)`, `down(ctx)`, `run(ctx, yieldBack)` (все могут быть `async`). Вызов из сцены — блокирующий экшн `runScript(<id>, ...args)`: сначала `up`, затем `run`; сцена ждёт, пока скрипт не вернёт управление (`yieldBack()` или резолюция промиса `run` — что раньше), после чего движок зовёт `down(ctx)` ровно один раз, абортит `ctx.signal`, чистит root и идёт дальше. Если `runScript` — последнее действие группы (и скрипт не прыгнул между сценами сам), движок сразу после завершения сдвигает чекпоинт на следующую группу с уже актуальным состоянием сцены — перезагрузка в ожидании клика после скрипта не переигрывает его. Ошибки `up/run` изолируются как ошибки экшнов (сцена продолжается), ошибка `down` только логируется; вложенный `runScript` при активном скрипте запрещён.
+
+`ctx = { game, resources, scriptId, runId, args, restoredState, root, signal, save(state) }`:
+
+- `game` — полный `Game` (переменные/статы/персонажи/`handlersMap.action_*`/`expressionsParser`); ответственность за побочные эффекты — на авторе скрипта. Движковые выборы `showChoice*` внутри скрипта не промисные — свой UI на `root`.
+- `root` — div на слое `#scriptLayer` (над фоном, под персонажами; слой прозрачен и `pointer-events: none`, интерактивным элементам — класс `script-interactive`). Пока скрипт активен, клики сцену не двигают (`Game.tryDoNextActionsGroup` — no-op); шаги и ввод скрипт ведёт сам.
+- `signal` — `AbortSignal` жизненного цикла: слушатели с `{signal}` снимаются при завершении автоматически.
+- `save(state)` — JSON-сериализуемое состояние в слот чекпоинта (`runId` = `сцена:группа:индексЭкшна`, пишется немедленно). При перезагрузке посередине сцена восстанавливается снепшотом группы, группа переисполняется, и `up` получает слот как `restoredState` — восстановление UI/шага полностью на скрипте (`up` должен быть идемпотентным: `down` при перезагрузке страницы не зовётся). Завершившийся скрипт слот очищает.
+
+Валидация в двух местах: редактор импортирует файл blob-URL **до** POST на сервер (top-level код при этом выполняется в редакторе — держать его чистым, только определения), а `Game.init()` предзагружает и валидирует все `[scripts]` — битый модуль это фатальный оверлей при старте, а не в середине прохождения. В превью редактора скрипты не исполняются (`stage-state` — no-op), в графе переходов рёбер у `runScript` нет. Загрузка — `kind=script` в assets API (id из `name` или имени файла); PHP JS не исполняет и проверяет только расширение/id.
+
+### ResourceManager (`game.resources`, в скрипте — `ctx.resources`)
+
+- **ByPath** (относительный путь от корня игры): `url(path)`, `loadImageByPath` / `loadAudioByPath` / `loadVideoByPath` (опция `{clone: true}` — свежий элемент), `loadJSONByPath` (свежий объект на вызов), `loadTextByPath`, `loadScriptModuleByPath`, `preloadByPath(paths)` (тип по расширению, `allSettled`).
+- **ById** (дескриптор → путь → та же загрузка, кэш общий по URL): `loadImageById('1')` — фон, `loadImageById('vi.smile')` — спрайт (`person.emotion`, как в .act), `loadScriptModuleById(id)`, `backgroundUrlById` / `spriteUrlById` / `scriptUrlById` / `sceneUrlById` / `templateUrlById` / `urlById(kind, id)`. Неизвестный id — понятная ошибка в стиле хендлеров.
+- Каталоги `backgrounds()` / `persons()` / `scripts()` / `scenes()` / `templates()` — записи `{id, path}` (у persons — вложенные sprites). Кэш на каждый тип по резолвленному URL, in-flight дедупится, неудачная загрузка не кэшируется; картинки идут через общий `Utils.imageCache`. `misc/` в дескрипторе не регистрируется — аудио/видео/JSON/текст доступны только ByPath по точному пути. Пути валидируются (без абсолютных URL и `..`).
 
 ---
 
@@ -255,6 +281,9 @@ node js/lib/scene/stage-state.test.js       # редьюсер состояни�
 node js/lib/scene/drag-binding.test.js      # снап, pointer→anchor, умная запись драга
 node js/tests/integration.test.js           # интеграционные
 node js/lib/save/progress-save.test.js      # чекпоинты прогресса (localStorage)
+node js/scripts/script-module.test.js       # валидация и загрузка модулей скриптов
+node js/scripts/script-runner.test.js       # жизненный цикл встраиваемых скриптов
+node js/resource-manager.test.js            # менеджер ресурсов (ByPath/ById, каталоги, кэш)
 node js/tests/runtime-errors.test.js        # изоляция упавших нод, guards
 ```
 
@@ -297,7 +326,7 @@ resources/games/<game_id>/
 | POST | `/api/games/{gameId}/info` | название/описание игры (`config/info.json`) |
 | POST | `/api/games/{gameId}/duplicate` | дублировать игру: body `{newId,title?}` |
 | GET | `/api/games/{gameId}/archive` | скачать игру `.zip` (без `*.bak`) |
-| POST | `/api/games/{gameId}/assets` | загрузка ассета (multipart): `kind=background` → `bg/<файл>` + регистрация в дескрипторе; `kind=sprite` (+`person`, `name`=эмоция) → `sprites/<person>/<emotion>.<ext>` + регистрация персонажа; `kind=template` (+`slot`=dialog/choices/sceneTitle/styles) → корень игры; `kind=misc` → `misc/<файл>`. `replace=1` — перезапись |
+| POST | `/api/games/{gameId}/assets` | загрузка ассета (multipart): `kind=background` → `bg/<файл>` + регистрация в дескрипторе; `kind=sprite` (+`person`, `name`=эмоция) → `sprites/<person>/<emotion>.<ext>` + регистрация персонажа; `kind=template` (+`slot`=dialog/choices/sceneTitle/styles) → корень игры; `kind=script` (+`name`=id) → `scripts/<id>.js` + регистрация в `[scripts]`; `kind=misc` → `misc/<файл>`. `replace=1` — перезапись |
 | POST | `/api/games/{gameId}/scenes/{file}` | перезапись файла сцены (body `{"content": "<act текст>"}`) |
 
 Правила write-эндпоинта (dev-only, без auth): перезаписываются только **существующие** файлы `resources/games/<gameId>/scenes/*.act`; `basename` + `realpath` против path traversal; атомарная запись (tmp+rename) с одноразовым бэкапом `<file>.bak`.

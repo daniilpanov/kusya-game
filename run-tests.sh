@@ -32,6 +32,16 @@ echo "Running js/action-specs.test.js..."
 node js/action-specs.test.js
 echo -e "${GREEN}✓ action-specs tests passed!${NC}"
 
+echo -e "${YELLOW}Running script-module tests...${NC}"
+echo "Running js/scripts/script-module.test.js..."
+node js/scripts/script-module.test.js
+echo -e "${GREEN}✓ script-module tests passed!${NC}"
+
+echo -e "${YELLOW}Running script-runner tests...${NC}"
+echo "Running js/scripts/script-runner.test.js..."
+node js/scripts/script-runner.test.js
+echo -e "${GREEN}✓ script-runner tests passed!${NC}"
+
 echo -e "${YELLOW}Running anchor tests...${NC}"
 echo "Running js/lib/layout/anchor.test.js..."
 node js/lib/layout/anchor.test.js
@@ -85,6 +95,11 @@ echo -e "${YELLOW}Running progress-save tests...${NC}"
 echo "Running js/lib/save/progress-save.test.js..."
 node js/lib/save/progress-save.test.js
 echo -e "${GREEN}✓ Progress-save tests passed!${NC}"
+
+echo -e "${YELLOW}Running resource-manager tests...${NC}"
+echo "Running js/resource-manager.test.js..."
+node js/resource-manager.test.js
+echo -e "${GREEN}✓ resource-manager tests passed!${NC}"
 
 echo -e "${YELLOW}Running mobile layout tests...${NC}"
 echo "Running js/tests/mobile-layout.test.js..."

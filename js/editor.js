@@ -19,6 +19,7 @@ import { buildStageSnapshot } from '#/lib/scene/stage-state.js';
 import { buildEditorContext } from '#/editor-context.js';
 import { buildFlowGraph, resolveEdgeAction } from '#/lib/flow/flow-graph.js';
 import { FlowGraphView } from '#/editor-graph.js';
+import { validateScriptModule } from '#/scripts/script-module.js';
 
 export class ScenesEditor {
     constructor() {
@@ -468,11 +469,12 @@ export class ScenesEditor {
                     { value: 'background', label: 'Фон' },
                     { value: 'sprite', label: 'Спрайт персонажа' },
                     { value: 'template', label: 'Шаблон / стили' },
+                    { value: 'script', label: 'JS скрипт' },
                     { value: 'misc', label: 'Прочее' },
                 ],
             },
             { name: 'person', label: 'Персонаж', placeholder: 'hero', showWhen: { field: 'kind', values: ['sprite'] } },
-            { name: 'name', label: 'Имя / эмоция', placeholder: 'happy', hint: 'Для спрайта — эмоция; для фона — id фона (по умолчанию имя файла)', showWhen: { field: 'kind', values: ['sprite', 'background'] } },
+            { name: 'name', label: 'Имя / эмоция', placeholder: 'happy', hint: 'Для спрайта — эмоция; для фона — id фона; для скрипта — id скрипта (по умолчанию имя файла)', showWhen: { field: 'kind', values: ['sprite', 'background', 'script'] } },
             {
                 name: 'slot', label: 'Шаблон', type: 'select', value: 'dialog',
                 options: [
@@ -483,11 +485,25 @@ export class ScenesEditor {
                 ],
                 showWhen: { field: 'kind', values: ['template'] },
             },
-            { name: 'replace', label: 'Заменить существующий', type: 'checkbox', showWhen: { field: 'kind', values: ['background', 'sprite', 'misc'] } },
+            { name: 'replace', label: 'Заменить существующий', type: 'checkbox', showWhen: { field: 'kind', values: ['background', 'sprite', 'script', 'misc'] } },
             { name: 'file', label: 'Файл', type: 'file', required: true },
         ], 'Загрузить');
         if (!values?.file)
             return;
+
+        // Scripts are validated before upload: exactly the up/down/run
+        // exports. Importing the blob executes the file's top level in
+        // this page, so script authors must keep the top level pure.
+        if (values.kind === 'script') {
+            const objectUrl = URL.createObjectURL(values.file);
+            try {
+                validateScriptModule(await import(objectUrl), values.file.name);
+            } catch (error) {
+                throw new Error(`Скрипт не прошёл проверку перед загрузкой: ${error.message}`);
+            } finally {
+                URL.revokeObjectURL(objectUrl);
+            }
+        }
 
         const form = new FormData();
         form.append('kind', values.kind);
@@ -509,7 +525,7 @@ export class ScenesEditor {
         if (!response.ok || !data.success)
             throw new Error(data.error || `Загрузка не удалась (HTTP ${response.status})`);
 
-        // Descriptor may have gained a background/person/sprite/template:
+        // Descriptor may have gained a background/person/sprite/template/script:
         // reload it and rebuild the editor context before rerendering.
         this.descriptor = await Utils.fetchTOML(this.game.descriptor);
         this.editorContext = null;

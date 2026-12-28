@@ -3,11 +3,11 @@
 // and conversion hints. Must stay in sync with js/actions.js —
 // the test suite asserts the two sets are equal.
 
-export const ACTION_CATEGORIES = ['Диалог', 'Персонаж', 'Навигация', 'Сцена', 'Состояние'];
+export const ACTION_CATEGORIES = ['Диалог', 'Персонаж', 'Навигация', 'Сцена', 'Состояние', 'Скрипты'];
 
 export const FIELD_KINDS = [
     'text', 'textarea', 'expression', 'number', 'bool',
-    'person', 'background', 'stat', 'groupTarget', 'sceneTarget', 'varName',
+    'person', 'background', 'stat', 'groupTarget', 'sceneTarget', 'varName', 'script',
 ];
 
 // Arg field: { key, label, kind, optional?, emptyAsNull? }
@@ -174,6 +174,15 @@ export const ACTION_SPECS = {
             { key: 'stat', label: 'Стат', kind: 'stat' },
             { key: 'value', label: 'На сколько', kind: 'expression' },
         ],
+    },
+
+    runScript: {
+        title: 'JS-скрипт',
+        category: 'Скрипты',
+        args: [
+            { key: 'scriptId', label: 'Скрипт', kind: 'script' },
+        ],
+        rest: { key: 'args', label: 'Аргументы' },
     },
 };
 
