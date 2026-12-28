@@ -59,4 +59,16 @@ const blocksFor = (css, selector) => {
     assert.ok(mobile, 'mobile menu is left-aligned and viewport-capped');
 }
 
+// --- Form dialogs stay centered with usable inputs on phones ---
+{
+    const dialogBlocks = blocksFor(editorCss, '.editor-form-dialog');
+    const dialog = dialogBlocks.join('\n');
+    assert.match(dialog, /margin:\s*auto/, 'form dialog keeps native centering margins');
+    assert.match(dialog, /inset:\s*0/, 'form dialog is inset-centered');
+    // The mobile input rule is a multi-selector block; search the sheet.
+    assert.ok(editorCss.includes(".field-row input[type='text']"), 'mobile input rule exists');
+    assert.match(editorCss, /font-size:\s*16px/, 'mobile form inputs are 16px (no iOS zoom)');
+    assert.match(editorCss, /min-height:\s*44px/, 'mobile form inputs are touch-sized');
+}
+
 console.log('All mobile layout tests passed!');

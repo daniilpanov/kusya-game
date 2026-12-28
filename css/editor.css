@@ -980,8 +980,31 @@
     border: 1px solid #d0d4da;
     border-radius: 10px;
     padding: 0;
-    min-width: min(440px, 92vw);
+    /* Native <dialog> centering relies on auto margins; a global margin
+       reset kills them and pins the dialog to the top-left corner. */
+    inset: 0;
+    margin: auto;
+    width: min(440px, calc(100vw - 24px));
+    max-height: calc(100dvh - 32px);
+    overflow-y: auto;
     box-shadow: 0 18px 60px rgba(0, 0, 0, 0.3);
+}
+
+@media (max-width: 700px) {
+    .editor-form-body .field-row {
+        flex-direction: column;
+        align-items: stretch;
+    }
+
+    .editor-form-body .field-row input[type='text'],
+    .editor-form-body .field-row textarea,
+    .editor-form-body .field-row select {
+        width: 100%;
+        box-sizing: border-box;
+        font-size: 16px;
+        min-height: 44px;
+        padding: 10px 12px;
+    }
 }
 
 .editor-form-dialog::backdrop {
