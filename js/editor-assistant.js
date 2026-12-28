@@ -22,6 +22,7 @@ export class EditorAssistant {
         this.sessions = [];
         this.activeSessionId = null;
         this.mode = 'general';
+        this.blocked = false;
 
         this.$toggleBtn = document.getElementById('assistantToggleBtn');
         this.$panel = document.getElementById('assistantPanel');
@@ -261,9 +262,31 @@ export class EditorAssistant {
         }
     }
 
+    isRunActive() {
+        return !!this.running;
+    }
+
+    // File-manager/structure editing mode disables the whole panel:
+    // while a modal owns editing, nothing can be sent to the assistant.
+    setBlocked(blocked) {
+        if (blocked === this.blocked)
+            return;
+        this.blocked = blocked;
+        const controls = this.$panel?.querySelectorAll('button, input, select, textarea') ?? [];
+        controls.forEach(el => {
+            if (blocked) {
+                el.dataset.prevDisabled = el.disabled ? '1' : '';
+                el.disabled = true;
+            } else {
+                el.disabled = el.dataset.prevDisabled === '1';
+                delete el.dataset.prevDisabled;
+            }
+        });
+    }
+
     async send() {
         const text = this.$input?.value.trim() ?? '';
-        if (!text || this.running || !this.gameId)
+        if (!text || this.running || !this.gameId || this.blocked)
             return;
         if (this.hasUnsavedChanges()
             && !confirm('В редакторе есть несохранённые правки сцены. Ассистент работает с файлами на сервере и может их перезаписать. Продолжить без сохранения?'))
@@ -446,5 +469,7 @@ export class EditorAssistant {
         this.$webToggle?.toggleAttribute('disabled', this.running || !this.gameId);
         this.$attachBtn?.toggleAttribute('disabled', this.running || !this.gameId);
         this.$toggleBtn?.classList.toggle('assistant-running', this.running);
+        if (this.blocked)
+            this.$panel?.querySelectorAll('button, input, select, textarea').forEach(el => { el.disabled = true; });
     }
 }

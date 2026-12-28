@@ -23,7 +23,7 @@ async function fetchTemplateDocument(url) {
 async function getRenderer(url) {
     if (!rendererCache.has(url)) {
         const doc = await fetchTemplateDocument(url);
-        rendererCache.set(url, TemplateRenderer.isV2(doc) ? new TemplateRenderer(doc) : null);
+        rendererCache.set(url, TemplateRenderer.isValid(doc) ? new TemplateRenderer(doc) : null);
     }
     return rendererCache.get(url);
 }

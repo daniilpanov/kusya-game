@@ -21,6 +21,7 @@ import { buildFlowGraph, resolveEdgeAction } from '#/lib/flow/flow-graph.js';
 import { FlowGraphView } from '#/editor-graph.js';
 import { validateScriptModule } from '#/scripts/script-module.js';
 import { EditorAssistant } from '#/editor-assistant.js';
+import { GameBrowser } from '#/editor-files.js';
 
 export class ScenesEditor {
     constructor() {
@@ -42,6 +43,10 @@ export class ScenesEditor {
         this.$saveBtn = document.getElementById('saveBtn');
         this.$createGameBtn = document.getElementById('createGameBtn');
         this.$importGameBtn = document.getElementById('importGameBtn');
+        this.$createSceneBtn = document.getElementById('createSceneBtn');
+        this.$renameSceneBtn = document.getElementById('renameSceneBtn');
+        this.$deleteSceneBtn = document.getElementById('deleteSceneBtn');
+        this.$filesBtn = document.getElementById('filesBtn');
         this.$editInfoBtn = document.getElementById('editInfoBtn');
         this.$duplicateGameBtn = document.getElementById('duplicateGameBtn');
         this.$archiveGameBtn = document.getElementById('archiveGameBtn');
@@ -57,6 +62,7 @@ export class ScenesEditor {
         this.$stageInspector = document.getElementById('stageInspector');
         this.$stageTimeline = document.getElementById('stageTimeline');
         this.$stageGraphToggleBtn = document.getElementById('stageGraphToggleBtn');
+        this.$stageAddActionBtn = document.getElementById('stageAddActionBtn');
         this.$stageGraphPanel = document.getElementById('stageGraphPanel');
         this.$stageGraphCloseBtn = document.getElementById('stageGraphCloseBtn');
         this.$panelFlowCanvas = document.getElementById('panelFlowCanvas');
@@ -147,6 +153,27 @@ export class ScenesEditor {
             hasUnsavedChanges: () => this.hasUnsavedSceneChanges(),
             onFilesChanged: () => this.reloadAfterAssistant(),
         });
+
+        const filesHost = {
+            getGameId: () => this.currentGameId(),
+            getGameResource: () => this.game?.resource ?? '',
+            getDescriptor: () => this.descriptor,
+            isAssistantActive: () => this.assistant.isRunActive(),
+            setAssistantBlocked: blocked => this.assistant.setBlocked(blocked),
+            confirmDiscardUnsaved: () => this.confirmDiscardUnsaved(),
+            onMutated: () => this.reloadAfterAssistant(),
+            openFormModal: (title, fields, submitLabel) => this.openFormModal(title, fields, submitLabel),
+            onCreateScene: () => this.createSceneFlow(),
+            onRenameScene: key => this.renameSceneByKey(key),
+            onDeleteScene: key => this.deleteSceneByKey(key),
+            onUploadAsset: kind => this.openAssetUpload(kind),
+        };
+        this.gameBrowser = new GameBrowser(filesHost);
+    }
+
+    confirmDiscardUnsaved() {
+        return !this.hasUnsavedSceneChanges()
+            || confirm('В редакторе есть несохранённые правки открытой сцены. После операции сцена будет перезагружена с сервера и правки потеряются. Продолжить?');
     }
 
     async init() {
@@ -154,6 +181,10 @@ export class ScenesEditor {
         this.$sceneSelect.addEventListener('change', () => this.loadScene(this.$sceneSelect.value).catch(e => this.setStatus(e.message, 'error')));
         this.$exportBtn.addEventListener('click', event => {
             event.stopPropagation();
+            // Without a chosen scene only the .act item is unavailable;
+            // templates and whole-game archives need just the game.
+            this.$downloadMenu.querySelector('[data-download="scene"]')
+                ?.toggleAttribute('disabled', !this.sceneKey);
             this.$downloadMenu.classList.toggle('hidden');
         });
         document.addEventListener('click', event => {
@@ -165,6 +196,10 @@ export class ScenesEditor {
         this.$saveBtn.addEventListener('click', () => this.saveScene().catch(e => this.setStatus(e.message, 'error')));
         this.$createGameBtn.addEventListener('click', () => this.createGameFlow().catch(e => this.setStatus(e.message, 'error')));
         this.$importGameBtn.addEventListener('click', () => this.importGameFlow().catch(e => this.setStatus(e.message, 'error')));
+        this.$createSceneBtn?.addEventListener('click', () => this.createSceneFlow().catch(e => this.setStatus(e.message, 'error')));
+        this.$renameSceneBtn?.addEventListener('click', () => this.renameSceneFlow().catch(e => this.setStatus(e.message, 'error')));
+        this.$deleteSceneBtn?.addEventListener('click', () => this.deleteSceneFlow().catch(e => this.setStatus(e.message, 'error')));
+        this.$filesBtn?.addEventListener('click', () => this.gameBrowser.open().catch(e => this.setStatus(e.message, 'error')));
         this.$editInfoBtn.addEventListener('click', () => this.editInfoFlow().catch(e => this.setStatus(e.message, 'error')));
         this.$duplicateGameBtn.addEventListener('click', () => this.duplicateGameFlow().catch(e => this.setStatus(e.message, 'error')));
         this.$archiveGameBtn.addEventListener('click', () => this.archiveGameFlow());
@@ -228,10 +263,23 @@ export class ScenesEditor {
     // the rest need a selected game (descriptor loaded for uploads).
     manageGameButtons() {
         const hasGame = !!this.game;
+        // No game chosen: the whole stage block stays hidden. A game
+        // without a scene shows palettes, but scene-editing actions
+        // (+ Действие, Граф) need a loaded scene.
+        this.$stageWrap?.classList.toggle('hidden', !hasGame);
+        const hasScene = !!this.sceneKey;
+        if (this.$stageAddActionBtn)
+            this.$stageAddActionBtn.disabled = !hasScene;
+        this.$stageGraphToggleBtn.disabled = !hasScene;
         this.$editInfoBtn.disabled = !hasGame;
         this.$duplicateGameBtn.disabled = !hasGame;
         this.$archiveGameBtn.disabled = !hasGame;
         this.$deleteGameBtn.disabled = !hasGame;
+        this.$exportBtn.disabled = !hasGame;
+        this.$filesBtn.disabled = !hasGame;
+        this.$createSceneBtn.disabled = !hasGame || !this.descriptor;
+        this.$renameSceneBtn.disabled = !this.sceneKey;
+        this.$deleteSceneBtn.disabled = !this.sceneKey;
         this.$assistantToggleBtn.disabled = !hasGame;
         const canUpload = hasGame && !!this.descriptor;
         this.$uploadBgBtn.disabled = !canUpload;
@@ -545,6 +593,7 @@ export class ScenesEditor {
     async loadGame(gameResource) {
         this.game = this.games.find(game => game.resource === gameResource) ?? null;
         this.editorContext = null;
+        this.descriptor = null;
         this.resetScene();
 
         if (!this.game) return;
@@ -553,12 +602,24 @@ export class ScenesEditor {
         this.manageGameButtons();
         this.assistant.bindGame(this.currentGameId());
 
-        const sceneKeys = Object.keys(this.descriptor.scenes ?? {}).sort();
+        this.rebuildSceneSelect();
+        this.stageView.render();
+    }
+
+    // Rebuilds the scene dropdown from the current descriptor. Clearing
+    // the scene (placeholder choice) must keep the game context: the
+    // dropdown stays populated and enabled, only the scene unloads.
+    rebuildSceneSelect() {
+        const sceneKeys = Object.keys(this.descriptor?.scenes ?? {}).sort();
         this.$sceneSelect.innerHTML = '';
+        if (!this.game) {
+            this.$sceneSelect.appendChild(new Option('Сначала выберите игру', ''));
+            this.$sceneSelect.disabled = true;
+            return;
+        }
         this.$sceneSelect.appendChild(new Option('Выберите сцену...', ''));
         for (const key of sceneKeys)
             this.$sceneSelect.appendChild(new Option(`Сцена "${key}"`, key));
-
         this.$sceneSelect.disabled = sceneKeys.length === 0;
     }
 
@@ -582,9 +643,8 @@ export class ScenesEditor {
         this.$stageWrap.classList.remove('graph-open');
         this.$stageGraphToggleBtn.classList.remove('active');
         this.panelFlowView.hide();
-        this.$sceneSelect.innerHTML = '<option value="">Сначала выберите игру</option>';
-        this.$sceneSelect.disabled = true;
-        this.$exportBtn.disabled = true;
+        this.rebuildSceneSelect();
+        this.$exportBtn.disabled = !this.game;
         this.$saveBtn.disabled = true;
         this.manageGameButtons();
         this.stageView.render();
@@ -621,6 +681,7 @@ export class ScenesEditor {
         this.$exportBtn.disabled = false;
         this.$saveBtn.disabled = false;
         this.setStatus(`Сцена "${sceneKey}" загружена`, 'success');
+        this.manageGameButtons();
         this.stageView.show();
     }
 
@@ -797,7 +858,7 @@ export class ScenesEditor {
     }
 
     onStageInsertPerson(personSprite, x, y) {
-        if (!this.ast) return;
+        if (!this.ast) return this.setStatus('Сначала выберите сцену', 'error');
         const group = this.ast.groups[this.stageCursor.groupIndex];
         if (!group)
             return this.setStatus('Сначала выберите группу', 'error');
@@ -813,7 +874,7 @@ export class ScenesEditor {
     }
 
     onStageSetBackground(bgKey) {
-        if (!this.ast) return;
+        if (!this.ast) return this.setStatus('Сначала выберите сцену', 'error');
         this.pushHistory();
         const snap = buildStageSnapshot(this.ast.groups, this.stageCursor, {});
         const src = snap.backgroundSource;
@@ -1151,6 +1212,8 @@ export class ScenesEditor {
         try {
             switch (kind) {
                 case 'scene':
+                    if (!this.sceneKey)
+                        return this.setStatus('Сначала выберите сцену', 'error');
                     this.exportScene();
                     break;
                 case 'templates':
@@ -1254,6 +1317,69 @@ export class ScenesEditor {
         } catch {
             return false;
         }
+    }
+
+    async sceneOp(payload) {
+        return Utils.fetchJSON(`/api/games/${encodeURIComponent(this.currentGameId())}/scenes`, {
+            method: 'POST',
+            body: payload,
+        });
+    }
+
+    async createSceneFlow() {
+        const values = await this.openFormModal('Новая сцена', [
+            { name: 'key', label: 'Ключ сцены (строчные буквы, цифры, _ и -)', type: 'text', required: true },
+        ], 'Создать');
+        if (!values?.key)
+            return;
+        const key = values.key.trim();
+        await this.sceneOp({ op: 'create', key });
+        await this.loadGame(this.game.resource);
+        await this.loadScene(key);
+        this.setStatus(`Сцена "${key}" создана`, 'success');
+    }
+
+    async renameSceneFlow() {
+        if (this.sceneKey)
+            return this.renameSceneByKey(this.sceneKey);
+    }
+
+    async renameSceneByKey(from) {
+        const values = await this.openFormModal('Переименовать сцену', [
+            { name: 'key', label: `Новый ключ сцены (было: ${from})`, type: 'text', required: true, value: from },
+        ], 'Переименовать');
+        const to = values?.key?.trim();
+        if (!to || to === from)
+            return null;
+        if (!this.confirmDiscardUnsaved())
+            return null;
+        await this.sceneOp({ op: 'rename', from, to });
+        await this.loadGame(this.game.resource);
+        await this.loadScene(to);
+        this.setStatus(`Сцена переименована: ${from} → ${to}`, 'success');
+        return to;
+    }
+
+    async deleteSceneFlow() {
+        if (this.sceneKey)
+            return this.deleteSceneByKey(this.sceneKey);
+    }
+
+    async deleteSceneByKey(key) {
+        if (!confirm(`Удалить сцену "${key}" и её файл?`))
+            return false;
+        if (!this.confirmDiscardUnsaved())
+            return false;
+        const current = this.sceneKey;
+        await this.sceneOp({ op: 'delete', key });
+        await this.loadGame(this.game.resource);
+        const target = (current && current !== key && this.descriptor?.scenes?.[current])
+            ? current
+            : Object.keys(this.descriptor?.scenes ?? {}).sort()[0];
+        if (target)
+            await this.loadScene(target);
+        this.setStatus(`Сцена "${key}" удалена`, 'success');
+        return true;
     }
 
     // The assistant rewrites game files on disk behind the editor's back:

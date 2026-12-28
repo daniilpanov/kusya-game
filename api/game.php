@@ -1,5 +1,6 @@
 <?php
 require_once __DIR__ . '/descriptor.php';
+require_once __DIR__ . '/act-scan.php';
 
 if ($_SERVER['REQUEST_METHOD'] === 'OPTIONS') {
     http_response_code(200);
@@ -35,6 +36,14 @@ try {
         case 'assets':
             requireMethod('POST');
             uploadAsset($gameId);
+            break;
+        case 'entities':
+            requireMethod('POST');
+            entityOp($gameId);
+            break;
+        case 'files':
+            requireMethod('POST');
+            filesOp($gameId);
             break;
         default:
             throw new Exception('Not found', 404);
@@ -466,4 +475,649 @@ function uploadAsset(string $gameId): void
             'registered' => $registered !== null,
         ],
     ]);
+}
+
+// --- Entity operations (create/rename/delete with usage checks) ---
+// Every delete/rename first scans scene and script usages; a referenced
+// entity cannot be deleted (409 with the referencing places), and a
+// rename rewrites the references in .act scenes and in the bounded set
+// of script patterns (see act-scan.php) automatically.
+
+function entityNewId($value): string
+{
+    $id = trim((string) $value);
+    if (!preg_match('/^[a-z0-9_-]+$/', $id))
+        throw new Exception('Идентификатор — только строчные буквы, цифры, _ и -', 400);
+    return $id;
+}
+
+function entityOldId($value): string
+{
+    $id = trim((string) $value);
+    if (!preg_match('/^[A-Za-z0-9_-]+$/', $id))
+        throw new Exception('Invalid identifier', 400);
+    return $id;
+}
+
+function entitySectionKv(array $sections, array $path): ?array
+{
+    $index = descriptorSectionIndex($sections, $path);
+    return $index === null ? null : $sections[$index]['kv'];
+}
+
+function entityReplaceScripts(string $dir, array $rules): void
+{
+    kusyaReplaceInScripts($dir, static function (string $text) use ($rules) {
+        foreach ($rules as [$regex, $replacer])
+            $text = preg_replace_callback($regex, $replacer, $text);
+        return $text;
+    });
+}
+
+function entityOp(string $gameId): void
+{
+    $dir = requireGameDir($gameId);
+    $payload = readJsonBody();
+    $entity = (string) ($payload['entity'] ?? '');
+    $op = (string) ($payload['op'] ?? '');
+    if (!in_array($entity, ['background', 'person', 'emotion', 'script', 'stat'], true)
+        || !in_array($op, ['create', 'update', 'rename', 'delete'], true))
+        throw new Exception('Unknown entity/op', 400);
+
+    $descriptorPath = $dir . DIRECTORY_SEPARATOR . 'config' . DIRECTORY_SEPARATOR . 'descriptor.toml';
+    $sections = descriptorLoad($descriptorPath);
+    $save = static function () use (&$sections, $descriptorPath) {
+        descriptorBackup($descriptorPath);
+        descriptorSave($descriptorPath, $sections);
+    };
+    $usages = static fn() => kusyaScanUsages($dir, $sections);
+    $personActions = ['showPhrasePerson', 'showChoicePerson', 'showPersonSprite', 'movePersonSprite', 'hidePerson'];
+
+    if ($entity === 'background') {
+        if ($op === 'delete') {
+            $id = entityOldId($payload['id'] ?? '');
+            $kv = entitySectionKv($sections, ['backgrounds', $id]);
+            if ($kv === null)
+                throw new Exception("Фон \"$id\" не найден", 404);
+            kusyaAssertUnused($usages(), ['background:' . $id], "Фон \"$id\"");
+            $src = $kv['src'] ?? null;
+            descriptorRemoveSection($sections, ['backgrounds', $id]);
+            $save();
+            if ($src && is_file(kusyaGamePath($dir, $src)))
+                unlink(kusyaGamePath($dir, $src));
+        } elseif ($op === 'rename') {
+            $from = entityOldId($payload['from'] ?? '');
+            $to = entityNewId($payload['to'] ?? '');
+            if (entitySectionKv($sections, ['backgrounds', $from]) === null)
+                throw new Exception("Фон \"$from\" не найден", 404);
+            if ($to === $from || entitySectionKv($sections, ['backgrounds', $to]) !== null)
+                throw new Exception("Фон \"$to\" уже существует", 409);
+            kusyaRewriteSceneActions($dir, $sections, static fn($name, $arg) =>
+                ($name === 'setBackground' && $arg === $from) ? $to : null);
+            $q = preg_quote($from, '/');
+            entityReplaceScripts($dir, [
+                ['/((?:loadImageById|backgroundUrlById)\s*\(\s*)([\'"])' . $q . '\2/',
+                    static fn($m) => $m[1] . $m[2] . $to . $m[2]],
+                ['/(urlById\s*\(\s*[\'"]background[\'"]\s*,\s*)([\'"])' . $q . '\2/',
+                    static fn($m) => $m[1] . $m[2] . $to . $m[2]],
+                ['/(action_setBackground\s*\(\s*\[\s*)([\'"])' . $q . '\2/',
+                    static fn($m) => $m[1] . $m[2] . $to . $m[2]],
+            ]);
+            descriptorRenameSectionPrefix($sections, ['backgrounds', $from], ['backgrounds', $to]);
+            $save();
+        } else {
+            throw new Exception('Фон поддерживает только rename/delete (создание — загрузкой)', 400);
+        }
+    } elseif ($entity === 'person') {
+        if ($op === 'create') {
+            $id = entityNewId($payload['id'] ?? '');
+            if (entitySectionKv($sections, ['persons', $id]) !== null)
+                throw new Exception("Персонаж \"$id\" уже существует", 409);
+            $name = trim((string) ($payload['name'] ?? '')) ?: $id;
+            descriptorSetValue($sections, ['persons', $id], 'name', $name);
+            $save();
+        } elseif ($op === 'update') {
+            $id = entityOldId($payload['id'] ?? '');
+            if (entitySectionKv($sections, ['persons', $id]) === null)
+                throw new Exception("Персонаж \"$id\" не найден", 404);
+            $name = trim((string) ($payload['name'] ?? ''));
+            if ($name === '')
+                throw new Exception('Имя персонажа не может быть пустым', 400);
+            descriptorSetValue($sections, ['persons', $id], 'name', $name);
+            $save();
+        } elseif ($op === 'delete') {
+            $id = entityOldId($payload['id'] ?? '');
+            if (entitySectionKv($sections, ['persons', $id]) === null)
+                throw new Exception("Персонаж \"$id\" не найден", 404);
+            kusyaAssertUnused($usages(), ['person:' . $id], "Персонаж \"$id\"");
+            descriptorRemoveSectionPrefix($sections, ['persons', $id]);
+            $save();
+            $folder = kusyaGamePath($dir, 'sprites/' . $id);
+            if (is_dir($folder))
+                removeTree($folder);
+        } elseif ($op === 'rename') {
+            $from = entityOldId($payload['from'] ?? '');
+            $to = entityNewId($payload['to'] ?? '');
+            if (entitySectionKv($sections, ['persons', $from]) === null)
+                throw new Exception("Персонаж \"$from\" не найден", 404);
+            if ($to === $from || entitySectionKv($sections, ['persons', $to]) !== null)
+                throw new Exception("Персонаж \"$to\" уже существует", 409);
+            $oldFolder = kusyaGamePath($dir, 'sprites/' . $from);
+            $newFolder = kusyaGamePath($dir, 'sprites/' . $to);
+            if (is_dir($oldFolder) && file_exists($newFolder))
+                throw new Exception("Папка «sprites/$to» уже существует", 409);
+            kusyaRewriteSceneActions($dir, $sections, static function ($name, $arg) use ($from, $to, $personActions) {
+                if (!in_array($name, $personActions, true))
+                    return null;
+                if ($arg === $from)
+                    return $to;
+                if (str_starts_with($arg, $from . '.'))
+                    return $to . substr($arg, strlen($from));
+                return null;
+            });
+            $q = preg_quote($from, '/');
+            $personRef = static function ($m) use ($to) {
+                return $m['pre'] . $m['q'] . $to . ($m['suf'] ?? '') . $m['q'];
+            };
+            entityReplaceScripts($dir, [
+                ['/(?P<pre>(?:spriteUrlById|loadImageById)\s*\(\s*)(?P<q>[\'"])' . $q . '(?P<suf>\.[^\'"]*)?(?P=q)/', $personRef],
+                ['/(?P<pre>urlById\s*\(\s*[\'"]sprite[\'"]\s*,\s*)(?P<q>[\'"])' . $q . '(?P<suf>\.[^\'"]*)?(?P=q)/', $personRef],
+                ['/(?P<pre>action_(?:showPersonSprite|showPhrasePerson|showChoicePerson|movePersonSprite|hidePerson)\s*\(\s*\[\s*)(?P<q>[\'"])' . $q . '(?P<suf>\.[^\'"]*)?(?P=q)/', $personRef],
+            ]);
+            $folderRenamed = false;
+            try {
+                if (is_dir($oldFolder)) {
+                    if (!rename($oldFolder, $newFolder))
+                        throw new Exception('Failed to rename sprite folder', 500);
+                    $folderRenamed = true;
+                }
+                descriptorRenameSectionPrefix($sections, ['persons', $from], ['persons', $to]);
+                $spritesKv = entitySectionKv($sections, ['persons', $to, 'sprites']) ?? [];
+                foreach ($spritesKv as $emotion => $spritePath)
+                    descriptorSetValue($sections, ['persons', $to, 'sprites'], $emotion,
+                        str_replace('sprites/' . $from . '/', 'sprites/' . $to . '/', (string) $spritePath));
+                $save();
+            } catch (Exception $e) {
+                if ($folderRenamed)
+                    @rename($newFolder, $oldFolder);
+                throw $e;
+            }
+        }
+    } elseif ($entity === 'emotion') {
+        $person = entityOldId($payload['person'] ?? '');
+        if ($op === 'rename') {
+            $from = entityOldId($payload['from'] ?? '');
+            $to = entityNewId($payload['to'] ?? '');
+            if ($from === 'default')
+                throw new Exception('Эмоцию default переименовать нельзя: голые ссылки на персонажа означают именно её', 400);
+            $kv = entitySectionKv($sections, ['persons', $person, 'sprites']);
+            if ($kv === null || !isset($kv[$from]))
+                throw new Exception("Эмоция \"$from\" персонажа \"$person\" не найдена", 404);
+            if (isset($kv[$to]))
+                throw new Exception("Эмоция \"$to\" уже существует", 409);
+            $oldRel = (string) $kv[$from];
+            $ext = strtolower(pathinfo($oldRel, PATHINFO_EXTENSION));
+            $newRel = 'sprites/' . $person . '/' . $to . ($ext ? '.' . $ext : '');
+            $oldRef = $person . '.' . $from;
+            $newRef = $person . '.' . $to;
+            kusyaRewriteSceneActions($dir, $sections, static function ($name, $arg) use ($personActions, $oldRef, $newRef) {
+                return (in_array($name, $personActions, true) && $arg === $oldRef) ? $newRef : null;
+            });
+            $q = preg_quote($oldRef, '/');
+            $emotionRef = static fn($m) => $m['pre'] . $m['q'] . $newRef . $m['q'];
+            entityReplaceScripts($dir, [
+                ['/(?P<pre>(?:spriteUrlById|loadImageById)\s*\(\s*)(?P<q>[\'"])' . $q . '(?P=q)/', $emotionRef],
+                ['/(?P<pre>urlById\s*\(\s*[\'"]sprite[\'"]\s*,\s*)(?P<q>[\'"])' . $q . '(?P=q)/', $emotionRef],
+                ['/(?P<pre>action_(?:showPersonSprite|showPhrasePerson|showChoicePerson|movePersonSprite|hidePerson)\s*\(\s*\[\s*)(?P<q>[\'"])' . $q . '(?P=q)/', $emotionRef],
+            ]);
+            $fileRenamed = false;
+            try {
+                if (is_file(kusyaGamePath($dir, $oldRel))) {
+                    if (!rename(kusyaGamePath($dir, $oldRel), kusyaGamePath($dir, $newRel)))
+                        throw new Exception('Failed to rename sprite file', 500);
+                    $fileRenamed = true;
+                }
+                descriptorRemoveKey($sections, ['persons', $person, 'sprites'], $from);
+                descriptorSetValue($sections, ['persons', $person, 'sprites'], $to, $newRel);
+                $save();
+            } catch (Exception $e) {
+                if ($fileRenamed)
+                    @rename(kusyaGamePath($dir, $newRel), kusyaGamePath($dir, $oldRel));
+                throw $e;
+            }
+        } elseif ($op === 'delete') {
+            $emotion = entityOldId($payload['emotion'] ?? $payload['from'] ?? '');
+            $kv = entitySectionKv($sections, ['persons', $person, 'sprites']);
+            if ($kv === null || !isset($kv[$emotion]))
+                throw new Exception("Эмоция \"$emotion\" персонажа \"$person\" не найдена", 404);
+            kusyaAssertUnused($usages(), ['sprite:' . $person . '.' . $emotion], "Эмоция \"$person.$emotion\"");
+            $rel = (string) $kv[$emotion];
+            descriptorRemoveKey($sections, ['persons', $person, 'sprites'], $emotion);
+            $save();
+            if (is_file(kusyaGamePath($dir, $rel)))
+                unlink(kusyaGamePath($dir, $rel));
+        } else {
+            throw new Exception('Эмоция поддерживает только rename/delete (создание — загрузкой спрайта)', 400);
+        }
+    } elseif ($entity === 'script') {
+        $scriptsKv = entitySectionKv($sections, ['scripts']) ?? [];
+        if ($op === 'delete') {
+            $id = entityOldId($payload['id'] ?? '');
+            if (!array_key_exists($id, $scriptsKv))
+                throw new Exception("Скрипт \"$id\" не найден", 404);
+            kusyaAssertUnused($usages(), ['script:' . $id], "Скрипт \"$id\"");
+            $rel = (string) $scriptsKv[$id];
+            descriptorRemoveKey($sections, ['scripts'], $id);
+            $save();
+            if (is_file(kusyaGamePath($dir, $rel)))
+                unlink(kusyaGamePath($dir, $rel));
+        } elseif ($op === 'rename') {
+            $from = entityOldId($payload['from'] ?? '');
+            $to = entityNewId($payload['to'] ?? '');
+            if (!array_key_exists($from, $scriptsKv))
+                throw new Exception("Скрипт \"$from\" не найден", 404);
+            if ($to === $from || array_key_exists($to, $scriptsKv))
+                throw new Exception("Скрипт \"$to\" уже существует", 409);
+            $oldRel = (string) $scriptsKv[$from];
+            $renameFile = $oldRel === 'scripts/' . $from . '.js';
+            $newRel = 'scripts/' . $to . '.js';
+            kusyaRewriteSceneActions($dir, $sections, static fn($name, $arg) =>
+                ($name === 'runScript' && $arg === $from) ? $to : null);
+            $q = preg_quote($from, '/');
+            entityReplaceScripts($dir, [
+                ['/((?:loadScriptModuleById)\s*\(\s*)([\'"])' . $q . '\2/',
+                    static fn($m) => $m[1] . $m[2] . $to . $m[2]],
+                ['/(urlById\s*\(\s*[\'"]script[\'"]\s*,\s*)([\'"])' . $q . '\2/',
+                    static fn($m) => $m[1] . $m[2] . $to . $m[2]],
+            ]);
+            $fileRenamed = false;
+            try {
+                if ($renameFile && is_file(kusyaGamePath($dir, $oldRel))) {
+                    if (!rename(kusyaGamePath($dir, $oldRel), kusyaGamePath($dir, $newRel)))
+                        throw new Exception('Failed to rename script file', 500);
+                    $fileRenamed = true;
+                }
+                descriptorRemoveKey($sections, ['scripts'], $from);
+                descriptorSetValue($sections, ['scripts'], $to, $renameFile ? $newRel : $oldRel);
+                $save();
+            } catch (Exception $e) {
+                if ($fileRenamed)
+                    @rename(kusyaGamePath($dir, $newRel), kusyaGamePath($dir, $oldRel));
+                throw $e;
+            }
+        } else {
+            throw new Exception('Скрипт поддерживает только rename/delete (создание — загрузкой)', 400);
+        }
+    } elseif ($entity === 'stat') {
+        if ($op === 'create') {
+            $id = entityNewId($payload['id'] ?? '');
+            if (entitySectionKv($sections, ['stats', $id]) !== null)
+                throw new Exception("Стат \"$id\" уже существует", 409);
+            descriptorSetValue($sections, ['stats', $id], 'name', trim((string) ($payload['name'] ?? '')) ?: $id);
+            descriptorSetValue($sections, ['stats', $id], 'description', (string) ($payload['description'] ?? ''));
+            $save();
+        } elseif ($op === 'update') {
+            $id = entityOldId($payload['id'] ?? '');
+            if (entitySectionKv($sections, ['stats', $id]) === null)
+                throw new Exception("Стат \"$id\" не найден", 404);
+            if (array_key_exists('name', $payload))
+                descriptorSetValue($sections, ['stats', $id], 'name', (string) $payload['name']);
+            if (array_key_exists('description', $payload))
+                descriptorSetValue($sections, ['stats', $id], 'description', (string) $payload['description']);
+            $save();
+        } elseif ($op === 'delete') {
+            $id = entityOldId($payload['id'] ?? '');
+            if (entitySectionKv($sections, ['stats', $id]) === null)
+                throw new Exception("Стат \"$id\" не найден", 404);
+            kusyaAssertUnused($usages(), ['stat:' . $id], "Стат \"$id\"");
+            descriptorRemoveSection($sections, ['stats', $id]);
+            $save();
+        } elseif ($op === 'rename') {
+            $from = entityOldId($payload['from'] ?? '');
+            $to = entityNewId($payload['to'] ?? '');
+            if (entitySectionKv($sections, ['stats', $from]) === null)
+                throw new Exception("Стат \"$from\" не найден", 404);
+            if ($to === $from || entitySectionKv($sections, ['stats', $to]) !== null)
+                throw new Exception("Стат \"$to\" уже существует", 409);
+            kusyaRewriteSceneActions($dir, $sections, static fn($name, $arg) =>
+                ($name === 'addStats' && $arg === $from) ? $to : null);
+            $q = preg_quote($from, '/');
+            kusyaMapSceneLines($dir, $sections, static function (string $line) use ($q, $to) {
+                $line = preg_replace('/\bstats\.' . $q . '\b/', 'stats.' . $to, $line);
+                return preg_replace_callback('/(\bstats\s*\[\s*)([\'"])' . $q . '\2(\s*\])/',
+                    static fn($m) => $m[1] . $m[2] . $to . $m[2] . $m[3], $line);
+            });
+            entityReplaceScripts($dir, [
+                ['/\bstats\.' . $q . '\b/', static fn() => 'stats.' . $to],
+                ['/(\bstats\s*\[\s*)([\'"])' . $q . '\2(\s*\])/',
+                    static fn($m) => $m[1] . $m[2] . $to . $m[2] . $m[3]],
+            ]);
+            descriptorRenameSectionPrefix($sections, ['stats', $from], ['stats', $to]);
+            $save();
+        }
+    }
+
+    echo json_encode(['success' => true, 'entity' => $entity, 'op' => $op]);
+}
+
+function descriptorRemoveSectionPrefix(array &$sections, array $prefix): void
+{
+    $sections = array_values(array_filter($sections, static function ($section) use ($prefix) {
+        $path = $section['path'];
+        return !(count($path) >= count($prefix) && array_slice($path, 0, count($prefix)) === $prefix);
+    }));
+}
+
+// --- File manager operations ---
+// Paths are game-relative; symlinks are never listed or touched, and
+// realpath containment is enforced via act-scan.php helpers.
+
+function filesRegisteredMap(array $sections): array
+{
+    $map = []; // relpath => ['label' => string, 'usageKeys' => [...], 'excludeRel' => ?string]
+    $protected = [];
+    foreach ($sections as $section) {
+        $path = $section['path'];
+        $kv = $section['kv'];
+        if ($path === ['templates']) {
+            foreach ($kv as $slot => $rel) {
+                $protected[(string) $rel] = true;
+                $map[(string) $rel] = ['label' => 'template:' . $slot, 'usageKeys' => []];
+            }
+        } elseif (count($path) === 2 && $path[0] === 'backgrounds' && isset($kv['src'])) {
+            $map[(string) $kv['src']] = ['label' => 'background:' . $path[1], 'usageKeys' => ['background:' . $path[1]]];
+        } elseif (count($path) === 3 && $path[0] === 'persons' && $path[2] === 'sprites') {
+            foreach ($kv as $emotion => $rel)
+                $map[(string) $rel] = ['label' => 'sprite:' . $path[1] . '.' . $emotion,
+                                        'usageKeys' => ['sprite:' . $path[1] . '.' . $emotion]];
+        } elseif (count($path) === 2 && $path[0] === 'scenes' && isset($kv['RU'])) {
+            $map[(string) $kv['RU']] = ['label' => 'scene:' . $path[1],
+                                        'usageKeys' => ['scene:' . $path[1]], 'excludeRel' => (string) $kv['RU']];
+        } elseif ($path === ['scripts']) {
+            foreach ($kv as $id => $rel)
+                $map[(string) $rel] = ['label' => 'script:' . $id, 'usageKeys' => ['script:' . $id]];
+        }
+    }
+    return [$map, $protected];
+}
+
+function filesClassify(string $rel): string
+{
+    $ext = strtolower(pathinfo($rel, PATHINFO_EXTENSION));
+    if (in_array($ext, ['png', 'jpg', 'jpeg', 'webp', 'gif', 'svg'], true))
+        return 'image';
+    if (in_array($ext, ['act', 'toml', 'css', 'html', 'js', 'json', 'txt', 'md'], true))
+        return 'text';
+    return 'other';
+}
+
+function filesListTarget(string $abs): array
+{
+    // Every regular file below $abs (never following symlinks).
+    $files = [];
+    $iterator = new RecursiveIteratorIterator(
+        new RecursiveDirectoryIterator($abs, FilesystemIterator::SKIP_DOTS),
+        RecursiveIteratorIterator::SELF_FIRST
+    );
+    foreach ($iterator as $info) {
+        if ($info->isLink())
+            throw new Exception('Внутри папки есть символические ссылки — операция заблокирована', 409);
+        if ($info->isFile()) {
+            if (str_ends_with($info->getFilename(), '.bak') || str_ends_with($info->getFilename(), '.tmp'))
+                continue;
+            $files[] = $info->getPathname();
+        }
+    }
+    return $files;
+}
+
+function filesOp(string $gameId): void
+{
+    $dir = requireGameDir($gameId);
+    $payload = isset($_POST['op']) ? $_POST : readJsonBody();
+    $op = (string) ($payload['op'] ?? '');
+    $descriptorPath = $dir . DIRECTORY_SEPARATOR . 'config' . DIRECTORY_SEPARATOR . 'descriptor.toml';
+
+    if ($op === 'list') {
+        requireMethod('POST');
+        $sections = descriptorLoad($descriptorPath);
+        [$registered, $protected] = filesRegisteredMap($sections);
+        $files = [];
+        $iterator = new RecursiveIteratorIterator(
+            new RecursiveDirectoryIterator($dir, FilesystemIterator::SKIP_DOTS),
+            RecursiveIteratorIterator::SELF_FIRST
+        );
+        $root = realpath($dir);
+        foreach ($iterator as $info) {
+            if ($info->isLink())
+                continue;
+            if (!$info->isFile())
+                continue;
+            $name = $info->getFilename();
+            if (str_ends_with($name, '.bak') || str_ends_with($name, '.tmp'))
+                continue;
+            $abs = realpath($info->getPathname());
+            if (!$abs || strpos($abs, $root . DIRECTORY_SEPARATOR) !== 0)
+                continue;
+            $rel = str_replace(DIRECTORY_SEPARATOR, '/', substr($abs, strlen($root) + 1));
+            if (str_starts_with($rel, '.git/') || $rel === '.git')
+                continue;
+            $kind = filesClassify($rel);
+            $files[] = [
+                'path' => $rel,
+                'size' => (int) $info->getSize(),
+                'kind' => $kind,
+                'protected' => isset($protected[$rel]),
+                'registered' => $registered[$rel]['label'] ?? null,
+                'editable' => $kind === 'text' && $rel !== 'config/descriptor.toml',
+            ];
+        }
+        usort($files, static fn($a, $b) => strcmp($a['path'], $b['path']));
+        echo json_encode(['success' => true, 'files' => $files]);
+        return;
+    }
+
+    if ($op === 'read') {
+        $rel = kusyaRelPath((string) ($payload['path'] ?? ''));
+        if (filesClassify($rel) !== 'text')
+            throw new Exception('Файл не является текстовым', 400);
+        $rawPath = kusyaGamePath($dir, $rel);
+        if (is_link($rawPath))
+            throw new Exception('Символические ссылки недоступны', 400);
+        $abs = kusyaResolveExisting($dir, $rel);
+        if (!is_file($abs))
+            throw new Exception('Not a file', 400);
+        if (filesize($abs) > 262144)
+            throw new Exception('Файл слишком большой для текстового просмотра (лимит 256 КБ)', 413);
+        $content = (string) file_get_contents($abs);
+        if (str_contains($content, "\0"))
+            throw new Exception('Файл не является текстом', 400);
+        echo json_encode(['success' => true, 'path' => $rel, 'content' => $content]);
+        return;
+    }
+
+    if ($op === 'save') {
+        $rel = kusyaRelPath((string) ($payload['path'] ?? ''));
+        if ($rel === 'config/descriptor.toml')
+            throw new Exception('descriptor.toml правится только операциями редактора', 403);
+        if (filesClassify($rel) !== 'text')
+            throw new Exception('Файл не является текстовым', 400);
+        $rawPath = kusyaGamePath($dir, $rel);
+        if (is_link($rawPath))
+            throw new Exception('Символические ссылки недоступны', 400);
+        $abs = kusyaResolveExisting($dir, $rel);
+        if (!is_file($abs))
+            throw new Exception('Not a file', 400);
+        $content = (string) ($payload['content'] ?? '');
+        if (strlen($content) > 1048576)
+            throw new Exception('Текст слишком большой', 413);
+        if (str_contains($content, "\0"))
+            throw new Exception('Файл не является текстом', 400);
+        kusyaBackupFile($abs);
+        kusyaAtomicWrite($abs, $content);
+        echo json_encode(['success' => true, 'path' => $rel]);
+        return;
+    }
+
+    if ($op === 'replace') {
+        $rel = kusyaRelPath((string) ($_POST['path'] ?? ''));
+        $rawPath = kusyaGamePath($dir, $rel);
+        if (is_link($rawPath))
+            throw new Exception('Символические ссылки недоступны', 400);
+        $abs = kusyaResolveExisting($dir, $rel);
+        if (!is_file($abs))
+            throw new Exception('Not a file', 400);
+        $file = $_FILES['file'] ?? null;
+        if (!is_array($file) || ($file['error'] ?? UPLOAD_ERR_NO_FILE) !== UPLOAD_ERR_OK)
+            throw new Exception('Файл не загружен', 400);
+        if (($file['size'] ?? 0) > 20 * 1024 * 1024)
+            throw new Exception('Файл больше 20 МБ', 400);
+        $newExt = strtolower(pathinfo((string) ($file['name'] ?? ''), PATHINFO_EXTENSION));
+        $oldExt = strtolower(pathinfo($rel, PATHINFO_EXTENSION));
+        if ($newExt !== $oldExt)
+            throw new Exception('Замена должна иметь то же расширение', 400);
+        kusyaBackupFile($abs);
+        $tmpPath = $abs . '.tmp';
+        if (!move_uploaded_file($file['tmp_name'], $tmpPath) || !rename($tmpPath, $abs)) {
+            @unlink($tmpPath);
+            throw new Exception('Failed to store uploaded file', 500);
+        }
+        echo json_encode(['success' => true, 'path' => $rel]);
+        return;
+    }
+
+    if ($op === 'delete') {
+        $rel = kusyaRelPath((string) ($payload['path'] ?? ''));
+        $rawPath = kusyaGamePath($dir, $rel);
+        if (is_link($rawPath))
+            throw new Exception('Символические ссылки недоступны', 400);
+        $abs = kusyaResolveExisting($dir, $rel);
+        $isDir = is_dir($abs);
+        $targetFiles = $isDir ? filesListTarget($abs) : [$abs];
+        $root = realpath($dir);
+        $targetRels = array_map(static fn($p) => str_replace(DIRECTORY_SEPARATOR, '/', substr($p, strlen($root) + 1)), $targetFiles);
+
+        $sections = descriptorLoad($descriptorPath);
+        [$registered, $protected] = filesRegisteredMap($sections);
+        $scenesCount = count(kusyaSceneFiles($sections));
+        $usages = null;
+        $blockers = [];
+        foreach ($targetRels as $targetRel) {
+            if (isset($protected[$targetRel])) {
+                $blockers[] = "$targetRel: защищённый файл шаблона или основного стиля";
+                continue;
+            }
+            $info = $registered[$targetRel] ?? null;
+            if ($info !== null) {
+                if (str_starts_with($info['label'], 'scene:') && $scenesCount <= 1) {
+                    $blockers[] = "$targetRel: нельзя удалить последнюю сцену игры";
+                    continue;
+                }
+                $usages ??= kusyaScanUsages($dir, $sections);
+                $found = kusyaUsagesFor($usages, $info['usageKeys'], $info['excludeRel'] ?? null);
+                if ($found)
+                    $blockers[] = "$targetRel: используется в " . implode(', ', $found);
+            } else {
+                $found = kusyaPathUsages($dir, $targetRel);
+                if ($found)
+                    $blockers[] = "$targetRel: используется в " . implode(', ', $found);
+            }
+        }
+        if ($blockers)
+            throw new Exception('Удаление заблокировано: ' . implode('; ', $blockers), 409);
+
+        $unregister = false;
+        foreach ($targetRels as $targetRel) {
+            $info = $registered[$targetRel] ?? null;
+            if ($info === null)
+                continue;
+            $parts = explode(':', $info['label'], 2);
+            if ($parts[0] === 'background')
+                $unregister = descriptorRemoveSection($sections, ['backgrounds', $parts[1]]) || $unregister;
+            elseif ($parts[0] === 'scene')
+                $unregister = descriptorRemoveSection($sections, ['scenes', $parts[1]]) || $unregister;
+            elseif ($parts[0] === 'script')
+                $unregister = descriptorRemoveKey($sections, ['scripts'], $parts[1]) || $unregister;
+            elseif ($parts[0] === 'sprite') {
+                [$person, $emotion] = explode('.', $parts[1], 2);
+                $unregister = descriptorRemoveKey($sections, ['persons', $person, 'sprites'], $emotion) || $unregister;
+            }
+        }
+        if ($unregister) {
+            descriptorBackup($descriptorPath);
+            descriptorSave($descriptorPath, $sections);
+        }
+        if ($isDir) {
+            removeTree($abs);
+        } else {
+            unlink($abs);
+            $parent = dirname($abs);
+            while ($parent !== $root && is_dir($parent) && count(scandir($parent) ?: []) === 2) {
+                rmdir($parent);
+                $parent = dirname($parent);
+            }
+        }
+        echo json_encode(['success' => true, 'path' => $rel]);
+        return;
+    }
+
+    if ($op === 'rename') {
+        $from = kusyaRelPath((string) ($payload['from'] ?? ''));
+        $to = kusyaRelPath((string) ($payload['to'] ?? ''));
+        $fromDir = substr($from, 0, strrpos($from, '/') ?: 0);
+        $toDir = substr($to, 0, strrpos($to, '/') ?: 0);
+        if ($fromDir !== $toDir)
+            throw new Exception('Переименование — только внутри той же папки', 400);
+        $base = basename($to);
+        if (!preg_match('/^[A-Za-z0-9][A-Za-z0-9._-]*$/', $base))
+            throw new Exception('Недопустимое имя файла', 400);
+        $fromExt = strtolower(pathinfo($from, PATHINFO_EXTENSION));
+        $toExt = strtolower(pathinfo($to, PATHINFO_EXTENSION));
+        if (strpos(basename($from), '.') !== false && $fromExt !== $toExt)
+            throw new Exception('Расширение при переименовании не меняется', 400);
+        $rawFrom = kusyaGamePath($dir, $from);
+        if (is_link($rawFrom))
+            throw new Exception('Символические ссылки недоступны', 400);
+        $absFrom = kusyaResolveExisting($dir, $from);
+        $parentAbs = kusyaResolveParent($dir, $to);
+        $root = realpath($dir);
+        $absTo = $parentAbs . DIRECTORY_SEPARATOR . $base;
+        if (strpos($absTo, $root . DIRECTORY_SEPARATOR) !== 0)
+            throw new Exception('Invalid path', 400);
+        if (file_exists($absTo) || is_link($absTo))
+            throw new Exception("Цель \"$to\" уже существует", 409);
+
+        $sections = descriptorLoad($descriptorPath);
+        $descriptorChanged = false;
+        foreach ($sections as &$section) {
+            foreach ($section['kv'] as $key => $value) {
+                $value = (string) $value;
+                if ($value === $from) {
+                    $section['kv'][$key] = $to;
+                    $descriptorChanged = true;
+                } elseif (str_starts_with($value, $from . '/')) {
+                    $section['kv'][$key] = $to . substr($value, strlen($from));
+                    $descriptorChanged = true;
+                }
+            }
+        }
+        unset($section);
+
+        try {
+            if (!rename($absFrom, $absTo))
+                throw new Exception('Failed to rename', 500);
+            if ($descriptorChanged) {
+                descriptorBackup($descriptorPath);
+                descriptorSave($descriptorPath, $sections);
+            }
+            $texts = kusyaReplacePathInTexts($dir, $from, $to);
+        } catch (Exception $e) {
+            @rename($absTo, $absFrom);
+            throw $e;
+        }
+        echo json_encode(['success' => true, 'from' => $from, 'path' => $to, 'textsUpdated' => $texts]);
+        return;
+    }
+
+    throw new Exception('Unknown files op', 400);
 }

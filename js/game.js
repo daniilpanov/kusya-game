@@ -118,7 +118,7 @@ export class Game {
             } else {
                 // NOTE: pass the whole Document, not res.body — DOMParser puts
                 // <template> elements into <head>, so body-only search misses templates.
-                if (!TemplateRenderer.isV2(res))
+                if (!TemplateRenderer.isValid(res))
                     throw new Error(`Template "${templateName}" must be a <template data-template> with data-slot slots`);
 
                 const requiredSlots = { dialog: ['text'], choices: ['items'], sceneTitle: ['title'] }[templateName] ?? [];
