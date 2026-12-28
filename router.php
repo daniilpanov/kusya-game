@@ -8,7 +8,7 @@ if (preg_match('#^/api/games/?$#', $uri) || preg_match('#^/api/games/[^/]+/?$#',
 elseif (preg_match('#^/api/games/([^/]+)/scenes/?$#', $uri)
     || preg_match('#^/api/games/([^/]+)/scenes/([^/]+)/?$#', $uri))
     require __DIR__ . '/api/scene.php';
-elseif (preg_match('#^/api/games/([^/]+)/(info|duplicate|archive|assets|download-templates)/?$#', $uri))
+elseif (preg_match('#^/api/games/([^/]+)/(info|duplicate|archive|assets|download-templates|entities|files)/?$#', $uri))
     require __DIR__ . '/api/game.php';
 elseif (preg_match('#^/api/games/([^/]+)/assistant(/.*)?$#', $uri))
     require __DIR__ . '/api/assistant.php';
