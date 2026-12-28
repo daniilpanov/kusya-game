@@ -1334,3 +1334,14 @@
     border-top: 1px solid #e2e6ec;
     margin: 5px 4px;
 }
+
+@media (max-width: 700px) {
+    /* The wrap often sits near the left edge on phones: a right-aligned
+       240px menu overflows past the left edge of the screen. */
+    .download-menu {
+        left: 0;
+        right: auto;
+        min-width: min(240px, calc(100vw - 16px));
+        max-width: calc(100vw - 16px);
+    }
+}

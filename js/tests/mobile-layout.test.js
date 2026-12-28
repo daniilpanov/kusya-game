@@ -51,4 +51,12 @@ const blocksFor = (css, selector) => {
     );
 }
 
+// --- Downloads menu must not overflow the left edge on phones ---
+{
+    const menuBlocks = blocksFor(editorCss, '.download-menu');
+    assert.ok(menuBlocks.length >= 2, 'mobile download-menu override exists');
+    const mobile = menuBlocks.filter(b => b.includes('left:') && b.includes('calc(100vw')).join('\n');
+    assert.ok(mobile, 'mobile menu is left-aligned and viewport-capped');
+}
+
 console.log('All mobile layout tests passed!');
