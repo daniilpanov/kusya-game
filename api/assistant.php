@@ -1,0 +1,744 @@
+<?php
+// AI game assistant endpoints. The browser only ever talks to this file;
+// OpenCode itself is spawned per run (ephemeral CLI) by run-launcher.sh
+// with a generated config that pins the agent to the selected game.
+//
+//   GET  /api/games/{id}/assistant/session
+//   POST /api/games/{id}/assistant/runs                {text}
+//   GET  /api/games/{id}/assistant/runs/{runId}        status
+//   GET  /api/games/{id}/assistant/runs/{runId}/events?after=<offset>
+//   POST /api/games/{id}/assistant/runs/{runId}/stop
+//   POST /api/games/{id}/assistant/runs/{runId}/rollback
+//
+// All state (session mapping, run dirs, snapshots, event logs) lives under
+// KUSYA_ASSISTANT_STATE (default: sys temp dir) — deliberately outside the
+// web-served repo tree. Like the rest of the write API this is dev-only
+// with no auth; the assistant inherits that trust model, limited to the
+// selected game's files plus a pre-run snapshot for rollback.
+
+header('Content-Type: application/json');
+
+if ($_SERVER['REQUEST_METHOD'] === 'OPTIONS') {
+    http_response_code(200);
+    exit();
+}
+
+try {
+    $uriParts = explode('/', trim((string) parse_url($_SERVER['REQUEST_URI'], PHP_URL_PATH), '/'));
+    if (count($uriParts) < 5 || $uriParts[0] !== 'api' || $uriParts[1] !== 'games' || $uriParts[3] !== 'assistant')
+        throw new Exception('Not found', 404);
+
+    $gameId = $uriParts[2];
+    $rest = array_slice($uriParts, 4);
+
+    if ($rest === ['session']) {
+        requireMethod('GET');
+        getAssistantSession($gameId);
+    } elseif ($rest === ['runs']) {
+        requireMethod('POST');
+        createAssistantRun($gameId);
+    } elseif (count($rest) >= 2 && $rest[0] === 'runs') {
+        $runId = $rest[1];
+        if (count($rest) === 2) {
+            requireMethod('GET');
+            getAssistantRun($gameId, $runId);
+        } elseif ($rest[2] === 'events' && count($rest) === 3) {
+            requireMethod('GET');
+            getAssistantRunEvents($gameId, $runId);
+        } elseif ($rest[2] === 'stop' && count($rest) === 3) {
+            requireMethod('POST');
+            stopAssistantRun($gameId, $runId);
+        } elseif ($rest[2] === 'rollback' && count($rest) === 3) {
+            requireMethod('POST');
+            rollbackAssistantRun($gameId, $runId);
+        } else {
+            throw new Exception('Not found', 404);
+        }
+    } else {
+        throw new Exception('Not found', 404);
+    }
+} catch (Exception $e) {
+    $code = $e->getCode() ?: 400;
+    http_response_code((int) $code);
+    echo json_encode([
+        'success' => false,
+        'error' => $e->getMessage()
+    ]);
+}
+
+// --- Helpers (mirroring api/game.php conventions) ---------------------------
+
+function requireMethod(string $method): void
+{
+    if ($_SERVER['REQUEST_METHOD'] !== $method)
+        throw new Exception('Method not allowed', 405);
+}
+
+function gamesRootPath(): string
+{
+    return dirname(__DIR__) . DIRECTORY_SEPARATOR . 'resources' . DIRECTORY_SEPARATOR . 'games' . DIRECTORY_SEPARATOR;
+}
+
+function requireGameDir(string $gameId): string
+{
+    if (!preg_match('/^[A-Za-z0-9_-]+$/', $gameId))
+        throw new Exception('Invalid game id', 400);
+
+    $dir = realpath(gamesRootPath() . $gameId);
+    $root = realpath(gamesRootPath());
+    if (!$dir || !$root || strpos($dir, $root . DIRECTORY_SEPARATOR) !== 0
+        || !file_exists($dir . DIRECTORY_SEPARATOR . 'config' . DIRECTORY_SEPARATOR . 'info.json'))
+        throw new Exception("Game \"$gameId\" not found", 404);
+
+    return $dir;
+}
+
+function readJsonBody(): array
+{
+    $payload = json_decode(file_get_contents('php://input'), true);
+    if (!is_array($payload))
+        throw new Exception('Body must be JSON', 400);
+    return $payload;
+}
+
+function atomicWriteJson(string $path, $data): void
+{
+    $tmpPath = $path . '.tmp';
+    $content = json_encode($data, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES);
+    if (file_put_contents($tmpPath, $content) === false)
+        throw new Exception('Failed to write temp file', 500);
+    if (!rename($tmpPath, $path)) {
+        @unlink($tmpPath);
+        throw new Exception('Failed to replace file', 500);
+    }
+}
+
+function copyTreeAll(string $src, string $dst): void
+{
+    if (!is_dir($dst) && !mkdir($dst, 0777, true) && !is_dir($dst))
+        throw new Exception('Failed to create directory', 500);
+    foreach (scandir($src) ?: [] as $entry) {
+        if ($entry === '.' || $entry === '..')
+            continue;
+        $from = $src . DIRECTORY_SEPARATOR . $entry;
+        $to = $dst . DIRECTORY_SEPARATOR . $entry;
+        if (is_link($from))
+            continue; // snapshots never follow symlinks out of the game
+        if (is_dir($from))
+            copyTreeAll($from, $to);
+        elseif (!copy($from, $to))
+            throw new Exception('Failed to copy game files', 500);
+    }
+}
+
+function removeTree(string $dir): void
+{
+    if (!is_dir($dir))
+        return;
+    foreach (scandir($dir) ?: [] as $entry) {
+        if ($entry === '.' || $entry === '..')
+            continue;
+        $path = $dir . DIRECTORY_SEPARATOR . $entry;
+        if (is_link($path) || !is_dir($path))
+            unlink($path);
+        else
+            removeTree($path);
+    }
+    rmdir($dir);
+}
+
+function treeSize(string $dir): int
+{
+    $size = 0;
+    foreach (scandir($dir) ?: [] as $entry) {
+        if ($entry === '.' || $entry === '..')
+            continue;
+        $path = $dir . DIRECTORY_SEPARATOR . $entry;
+        if (is_link($path))
+            continue;
+        if (is_dir($path))
+            $size += treeSize($path);
+        else
+            $size += filesize($path) ?: 0;
+    }
+    return $size;
+}
+
+function pidAlive(int $pid): bool
+{
+    if ($pid <= 0)
+        return false;
+    if (function_exists('posix_kill'))
+        return @posix_kill($pid, 0);
+    exec('kill -0 ' . (int) $pid . ' 2>/dev/null', $unused, $code);
+    return $code === 0;
+}
+
+// --- Assistant state ---------------------------------------------------------
+// Layout under the state dir:
+//   games/<gameId>.json          {sessionId, updatedAt}
+//   games/<gameId>.lock          flock file used by run-launcher.sh
+//   runs/<runId>/meta.json       run lifecycle state
+//   runs/<runId>/snapshot/       pre-run copy of the whole game (for rollback)
+//   runs/<runId>/config/opencode/opencode.jsonc   generated per-run config
+//   runs/<runId>/events.jsonl    raw opencode --format json output
+//   runs/<runId>/stderr.log, launcher.log, prompt.txt
+//   opencode-data/               stable XDG_DATA_HOME for session persistence
+
+function assistantStateDir(): string
+{
+    $dir = getenv('KUSYA_ASSISTANT_STATE') ?: (sys_get_temp_dir() . DIRECTORY_SEPARATOR . 'kusya-assistant');
+    return rtrim($dir, DIRECTORY_SEPARATOR);
+}
+
+function ensureStateDirs(): void
+{
+    $state = assistantStateDir();
+    foreach ([$state, "$state/games", "$state/runs", "$state/opencode-data"] as $dir) {
+        if (!is_dir($dir) && !mkdir($dir, 0777, true) && !is_dir($dir))
+            throw new Exception('Failed to create assistant state directory', 500);
+    }
+}
+
+function assistantEnvInt(string $name, int $default): int
+{
+    $value = getenv($name);
+    return ($value === false || $value === '') ? $default : (int) $value;
+}
+
+function opencodeBin(): string
+{
+    return getenv('KUSYA_OPENCODE_BIN') ?: 'opencode';
+}
+
+function nodeBin(): string
+{
+    return getenv('KUSYA_NODE_BIN') ?: 'node';
+}
+
+function assistantModel(): string
+{
+    return getenv('ASSISTANT_MODEL') ?: 'opencode/big-pickle';
+}
+
+function repoRoot(): string
+{
+    return dirname(__DIR__);
+}
+
+function sessionMapPath(string $gameId): string
+{
+    return assistantStateDir() . DIRECTORY_SEPARATOR . 'games' . DIRECTORY_SEPARATOR . $gameId . '.json';
+}
+
+function readSessionMap(string $gameId): array
+{
+    $path = sessionMapPath($gameId);
+    if (!file_exists($path))
+        return ['sessionId' => null];
+    $data = json_decode(file_get_contents($path), true);
+    return is_array($data) ? $data : ['sessionId' => null];
+}
+
+function saveSessionId(string $gameId, string $sessionId): void
+{
+    atomicWriteJson(sessionMapPath($gameId), [
+        'sessionId' => $sessionId,
+        'updatedAt' => gmdate('c'),
+    ]);
+}
+
+function runDir(string $runId): string
+{
+    return assistantStateDir() . DIRECTORY_SEPARATOR . 'runs' . DIRECTORY_SEPARATOR . $runId;
+}
+
+function readRunMeta(string $runDir): ?array
+{
+    $path = $runDir . DIRECTORY_SEPARATOR . 'meta.json';
+    if (!file_exists($path))
+        return null;
+    $data = json_decode(file_get_contents($path), true);
+    return is_array($data) ? $data : null;
+}
+
+function writeRunMeta(string $runDir, array $meta): void
+{
+    atomicWriteJson($runDir . DIRECTORY_SEPARATOR . 'meta.json', $meta);
+}
+
+function listGameRuns(string $gameId): array
+{
+    $runs = [];
+    foreach (glob(runDir('*') . DIRECTORY_SEPARATOR . 'meta.json') ?: [] as $metaPath) {
+        $meta = json_decode(file_get_contents($metaPath), true);
+        if (is_array($meta) && ($meta['gameId'] ?? null) === $gameId)
+            $runs[] = ['meta' => $meta, 'dir' => dirname($metaPath)];
+    }
+    usort($runs, fn($a, $b) => strcmp($b['meta']['startedAt'] ?? '', $a['meta']['startedAt'] ?? ''));
+    return $runs;
+}
+
+function loadRun(string $gameId, string $runId): array
+{
+    if (!preg_match('/^\d{14}-[0-9a-f]{6}$/', $runId))
+        throw new Exception('Run not found', 404);
+    $dir = runDir($runId);
+    $meta = readRunMeta($dir);
+    if (!$meta || ($meta['gameId'] ?? null) !== $gameId)
+        throw new Exception('Run not found', 404);
+    return [$meta, $dir];
+}
+
+function capturedSessionId(string $dir): ?string
+{
+    $eventsFile = $dir . DIRECTORY_SEPARATOR . 'events.jsonl';
+    if (!file_exists($eventsFile))
+        return null;
+    $head = file_get_contents($eventsFile, false, null, 0, 4 * 1024 * 1024);
+    if ($head !== false && preg_match('/"sessionID"\s*:\s*"(ses_[A-Za-z0-9]+)"/', $head, $m))
+        return $m[1];
+    return null;
+}
+
+function runValidator(string $gameDirAbs): array
+{
+    $gamesRoot = realpath(gamesRootPath());
+    $cmd = 'KUSYA_GAMES_ROOT=' . escapeshellarg($gamesRoot)
+        . ' ' . escapeshellarg(nodeBin())
+        . ' ' . escapeshellarg(repoRoot() . '/assistant/mcp-server.mjs')
+        . ' --validate ' . escapeshellarg($gameDirAbs) . ' 2>/dev/null';
+    $output = shell_exec($cmd);
+    $data = $output !== null ? json_decode(trim($output), true) : null;
+    if (!is_array($data) || !array_key_exists('valid', $data))
+        return ['valid' => false, 'errors' => [['file' => '', 'message' => 'Game validator failed to run']], 'warnings' => []];
+    return $data;
+}
+
+function refreshRunMeta(array $meta, string $dir): array
+{
+    if (($meta['status'] ?? '') !== 'running')
+        return $meta;
+
+    $changed = false;
+    if (empty($meta['sessionId'])) {
+        $sessionId = capturedSessionId($dir);
+        if ($sessionId !== null) {
+            $meta['sessionId'] = $sessionId;
+            $changed = true;
+            if (empty(readSessionMap($meta['gameId'])['sessionId']))
+                saveSessionId($meta['gameId'], $sessionId);
+        }
+    }
+    $pgid = (int) ($meta['pgid'] ?? 0);
+    $alive = pidAlive($pgid);
+
+    // Escalate a stop that did not take effect within the grace period.
+    if ($alive && !empty($meta['stopRequestedAt']) && empty($meta['killEscalated'])) {
+        if (time() - strtotime($meta['stopRequestedAt']) > 5) {
+            exec('kill -KILL ' . escapeshellarg('-' . $pgid) . ' 2>/dev/null');
+            $meta['killEscalated'] = true;
+            $changed = true;
+        }
+    }
+
+    if (!$alive) {
+        $exitCode = null;
+        $lastError = null;
+        $eventsFile = $dir . DIRECTORY_SEPARATOR . 'events.jsonl';
+        if (file_exists($eventsFile)) {
+            $lines = file($eventsFile, FILE_IGNORE_NEW_LINES) ?: [];
+            for ($i = count($lines) - 1; $i >= 0; $i--) {
+                $event = json_decode($lines[$i], true);
+                if (!is_array($event))
+                    continue;
+                if ($exitCode === null && ($event['type'] ?? '') === 'kusya.finished')
+                    $exitCode = isset($event['exitCode']) ? (int) $event['exitCode'] : null;
+                if ($lastError === null && ($event['type'] ?? '') === 'error' && isset($event['error']['message']))
+                    $lastError = (string) $event['error']['message'];
+                if ($exitCode !== null && $lastError !== null)
+                    break;
+            }
+        }
+        $meta['exitCode'] = $exitCode;
+        $meta['endedAt'] = gmdate('c');
+        $meta['status'] = !empty($meta['stopRequestedAt']) ? 'stopped' : ($exitCode === 0 ? 'done' : 'failed');
+        if ($meta['status'] !== 'done') {
+            $stderr = trim((string) (@file_get_contents($dir . DIRECTORY_SEPARATOR . 'stderr.log') ?: ''));
+            $meta['errorNote'] = $lastError ?: (substr($stderr, -500) ?: null);
+        }
+        $changed = true;
+    }
+
+    if ($changed)
+        writeRunMeta($dir, $meta);
+
+    // Post-run validation once the run has finished successfully. Kept out
+    // of the change-tracking above so it runs exactly once.
+    if (($meta['status'] ?? '') === 'done' && !isset($meta['validation'])) {
+        $meta['validation'] = runValidator($meta['gameDir']);
+        writeRunMeta($dir, $meta);
+    }
+
+    return $meta;
+}
+
+function activeRunForGame(string $gameId): ?array
+{
+    foreach (listGameRuns($gameId) as $run) {
+        $meta = refreshRunMeta($run['meta'], $run['dir']);
+        if (($meta['status'] ?? '') === 'running')
+            return $meta;
+    }
+    return null;
+}
+
+function pruneRuns(string $gameId): void
+{
+    $keptFinished = 0;
+    foreach (listGameRuns($gameId) as $run) {
+        $meta = refreshRunMeta($run['meta'], $run['dir']);
+        if (($meta['status'] ?? '') === 'running')
+            continue;
+        $keptFinished++;
+        if ($keptFinished > 5)
+            removeTree($run['dir']);
+    }
+}
+
+// --- Generated OpenCode config + preflight -----------------------------------
+
+function buildRunConfig(string $runDirPath, string $gameDirAbs): string
+{
+    $GamesRoot = realpath(gamesRootPath());
+    $prompt = @file_get_contents(repoRoot() . '/assistant/prompt.md');
+    if ($prompt === false)
+        throw new Exception('Assistant prompt file is missing', 500);
+
+    $agent = [
+        'mode' => 'primary',
+        'description' => 'Kusya Novell game AI assistant. Works only on the selected game files via the kusya MCP tools.',
+        'model' => assistantModel(),
+        'prompt' => $prompt,
+        // Explicit deny list instead of a catch-all {"action":"*"} deny:
+        // empirically the catch-all makes OpenCode free-tier models fail
+        // with provider.free-limit (verified live against
+        // opencode/big-pickle), while explicit denies + a *_* guard work.
+        'permissions' => [
+            ['action' => 'shell', 'resource' => '*', 'effect' => 'deny'],
+            ['action' => 'edit', 'resource' => '*', 'effect' => 'deny'],
+            ['action' => 'read', 'resource' => '*', 'effect' => 'deny'],
+            ['action' => 'glob', 'resource' => '*', 'effect' => 'deny'],
+            ['action' => 'grep', 'resource' => '*', 'effect' => 'deny'],
+            ['action' => 'subagent', 'resource' => '*', 'effect' => 'deny'],
+            ['action' => 'webfetch', 'resource' => '*', 'effect' => 'deny'],
+            ['action' => 'websearch', 'resource' => '*', 'effect' => 'deny'],
+            ['action' => 'skill', 'resource' => '*', 'effect' => 'deny'],
+            ['action' => 'question', 'resource' => '*', 'effect' => 'deny'],
+            ['action' => 'external_directory', 'resource' => '*', 'effect' => 'deny'],
+            ['action' => 'generate_image', 'resource' => '*', 'effect' => 'deny'],
+            ['action' => '*_*', 'resource' => '*', 'effect' => 'deny'],
+            ['action' => 'kusya_*', 'resource' => '*', 'effect' => 'allow'],
+        ],
+    ];
+    $config = [
+        '$schema' => 'https://opencode.ai/config.json',
+        'agents' => ['kusya-assistant' => $agent],
+        'mcp' => ['servers' => ['kusya' => [
+            'type' => 'local',
+            'command' => [nodeBin(), '--experimental-vm-modules', repoRoot() . '/assistant/mcp-server.mjs'],
+            'protocol' => 'legacy',
+            'codemode' => false,
+            'environment' => [
+                'KUSYA_GAMES_ROOT' => $GamesRoot,
+                'KUSYA_GAME_DIR' => $gameDirAbs,
+            ],
+        ]]],
+    ];
+
+    $configDir = $runDirPath . DIRECTORY_SEPARATOR . 'config' . DIRECTORY_SEPARATOR . 'opencode';
+    if (!is_dir($configDir) && !mkdir($configDir, 0777, true) && !is_dir($configDir))
+        throw new Exception('Failed to create run config directory', 500);
+    $path = $configDir . DIRECTORY_SEPARATOR . 'opencode.jsonc';
+    $encoded = json_encode($config, JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE);
+    if ($encoded === false || file_put_contents($path, $encoded . "\n") === false)
+        throw new Exception('Failed to write run config', 500);
+    return $runDirPath . DIRECTORY_SEPARATOR . 'config';
+}
+
+// Fail-closed guard: refuse to start unless this OpenCode actually sees the
+// locked-down agent. Protects against environments where the CLI talks to a
+// pre-existing background service with different config (which would
+// otherwise run the prompt under the permissive default agent).
+function assistantPreflight(string $configDir): void
+{
+    $bin = opencodeBin();
+    $found = str_contains($bin, '/')
+        ? (is_executable($bin) ? $bin : null)
+        : trim((string) shell_exec('command -v ' . escapeshellarg($bin) . ' 2>/dev/null'));
+    if (!$found)
+        throw new Exception("OpenCode binary \"$bin\" not found in PATH (set KUSYA_OPENCODE_BIN)", 500);
+
+    $dataDir = assistantStateDir() . DIRECTORY_SEPARATOR . 'opencode-data';
+    $cmd = 'XDG_CONFIG_HOME=' . escapeshellarg($configDir)
+        . ' XDG_DATA_HOME=' . escapeshellarg($dataDir)
+        . ' timeout 30 ' . escapeshellarg($bin)
+        . ' debug agents --standalone 2>/dev/null';
+    $output = shell_exec($cmd);
+    if ($output === null || !str_contains($output, '"kusya-assistant"'))
+        throw new Exception('OpenCode agent "kusya-assistant" is not available in this environment (check the opencode binary and its config directory)', 500);
+}
+
+// --- Endpoints ----------------------------------------------------------------
+
+function getAssistantSession(string $gameId): void
+{
+    requireGameDir($gameId);
+    ensureStateDirs();
+
+    $active = activeRunForGame($gameId);
+    $runs = listGameRuns($gameId);
+    echo json_encode([
+        'success' => true,
+        'gameId' => $gameId,
+        'hasSession' => !empty(readSessionMap($gameId)['sessionId']),
+        'activeRunId' => $active['runId'] ?? null,
+        'lastRunId' => $runs[0]['meta']['runId'] ?? null,
+    ]);
+}
+
+function createAssistantRun(string $gameId): void
+{
+    $gameDirAbs = requireGameDir($gameId);
+    $payload = readJsonBody();
+    $text = trim((string) ($payload['text'] ?? ''));
+    if ($text === '')
+        throw new Exception('Prompt text must not be empty', 400);
+    if (strlen($text) > 32768)
+        throw new Exception('Prompt is too long (max 32768 bytes)', 400);
+
+    ensureStateDirs();
+    pruneRuns($gameId);
+
+    if (activeRunForGame($gameId))
+        throw new Exception('An assistant run is already in progress for this game', 409);
+
+    $activeTotal = 0;
+    foreach (glob(assistantStateDir() . '/runs/*/meta.json') ?: [] as $metaPath) {
+        $meta = refreshRunMeta(json_decode(file_get_contents($metaPath), true) ?: [], dirname($metaPath));
+        if (($meta['status'] ?? '') === 'running')
+            $activeTotal++;
+    }
+    if ($activeTotal >= max(1, assistantEnvInt('ASSISTANT_MAX_CONCURRENT', 2)))
+        throw new Exception('Assistant is busy (concurrent run limit reached)', 409);
+
+    $runId = gmdate('YmdHis') . '-' . bin2hex(random_bytes(3));
+    $dir = runDir($runId);
+    if (!mkdir($dir, 0777, true) && !is_dir($dir))
+        throw new Exception('Failed to create run directory', 500);
+
+    try {
+        $configDir = buildRunConfig($dir, $gameDirAbs);
+        assistantPreflight($configDir);
+
+        // Pre-run snapshot of the whole game for rollback (size-capped).
+        $snapshotMode = 'none';
+        $capBytes = assistantEnvInt('ASSISTANT_SNAPSHOT_MAX_MB', 200) * 1024 * 1024;
+        if (treeSize($gameDirAbs) <= $capBytes) {
+            copyTreeAll($gameDirAbs, $dir . DIRECTORY_SEPARATOR . 'snapshot');
+            $snapshotMode = 'full';
+        }
+
+        file_put_contents($dir . DIRECTORY_SEPARATOR . 'prompt.txt', $text);
+        file_put_contents($dir . DIRECTORY_SEPARATOR . 'events.jsonl', '');
+        file_put_contents($dir . DIRECTORY_SEPARATOR . 'stderr.log', '');
+
+        $sessionId = (string) (readSessionMap($gameId)['sessionId'] ?? '');
+        $meta = [
+            'runId' => $runId,
+            'gameId' => $gameId,
+            'gameDir' => $gameDirAbs,
+            'status' => 'running',
+            'snapshot' => $snapshotMode,
+            'sessionId' => $sessionId !== '' ? $sessionId : null,
+            'startedAt' => gmdate('c'),
+            'pid' => 0,
+            'pgid' => 0,
+        ];
+        writeRunMeta($dir, $meta);
+
+        $launcherArgs = [
+            repoRoot() . '/assistant/run-launcher.sh',
+            assistantStateDir() . '/games/' . $gameId . '.lock',
+            (string) assistantEnvInt('ASSISTANT_TIMEOUT', 900),
+            $dir . '/prompt.txt',
+            $configDir,
+            $dir . '/events.jsonl',
+            $dir . '/stderr.log',
+            $sessionId,
+            assistantModel(),
+            $gameDirAbs,
+        ];
+        $cmd = 'setsid nohup bash ' . implode(' ', array_map('escapeshellarg', $launcherArgs))
+            . ' >' . escapeshellarg($dir . '/launcher.log') . ' 2>&1 & echo $!';
+        $pid = (int) trim((string) shell_exec($cmd));
+        if ($pid <= 0)
+            throw new Exception('Failed to start the assistant process', 500);
+
+        $meta['pid'] = $pid;
+        $meta['pgid'] = $pid;
+        writeRunMeta($dir, $meta);
+    } catch (Exception $e) {
+        removeTree($dir);
+        throw $e;
+    }
+
+    echo json_encode([
+        'success' => true,
+        'run' => ['runId' => $runId, 'gameId' => $gameId, 'status' => 'running'],
+    ]);
+}
+
+function publicRun(array $meta): array
+{
+    return [
+        'runId' => $meta['runId'] ?? null,
+        'gameId' => $meta['gameId'] ?? null,
+        'status' => $meta['status'] ?? null,
+        'snapshot' => $meta['snapshot'] ?? null,
+        'startedAt' => $meta['startedAt'] ?? null,
+        'endedAt' => $meta['endedAt'] ?? null,
+        'exitCode' => $meta['exitCode'] ?? null,
+        'errorNote' => $meta['errorNote'] ?? null,
+        'validation' => $meta['validation'] ?? null,
+        'sessionId' => $meta['sessionId'] ?? null,
+    ];
+}
+
+function getAssistantRun(string $gameId, string $runId): void
+{
+    requireGameDir($gameId);
+    [$meta, $dir] = loadRun($gameId, $runId);
+    $meta = refreshRunMeta($meta, $dir);
+    echo json_encode(['success' => true, 'run' => publicRun($meta)]);
+}
+
+function normalizeEvent(array $event): ?array
+{
+    if (($event['type'] ?? '') === 'kusya.finished')
+        return null;
+
+    if (isset($event['error']) && is_array($event['error'])) {
+        $message = $event['error']['message'] ?? 'Assistant run failed';
+        return ['kind' => 'error', 'text' => (string) $message];
+    }
+
+    $part = is_array($event['part'] ?? null) ? $event['part'] : [];
+    $partType = $part['type'] ?? '';
+
+    if ($partType === 'text' && isset($part['text'])) {
+        return ['kind' => 'text', 'partId' => $part['id'] ?? null, 'text' => (string) $part['text']];
+    }
+    if ($partType === 'tool') {
+        $state = is_array($part['state'] ?? null) ? $part['state'] : [];
+        $input = is_array($state['input'] ?? null) ? $state['input'] : [];
+        $detail = $input['path'] ?? $input['filePath'] ?? $input['from'] ?? '';
+        return [
+            'kind' => 'tool',
+            'partId' => $part['id'] ?? null,
+            'name' => (string) ($part['tool'] ?? 'tool'),
+            'detail' => (string) $detail,
+            'status' => (string) ($state['status'] ?? ''),
+        ];
+    }
+    return null; // step/reasoning/other events are noise for the panel
+}
+
+function getAssistantRunEvents(string $gameId, string $runId): void
+{
+    requireGameDir($gameId);
+    [$meta, $dir] = loadRun($gameId, $runId);
+    $meta = refreshRunMeta($meta, $dir);
+
+    $eventsFile = $dir . DIRECTORY_SEPARATOR . 'events.jsonl';
+    $offset = max(0, (int) ($_GET['after'] ?? 0));
+    $events = [];
+    $nextCursor = $offset;
+    if (file_exists($eventsFile)) {
+        $size = filesize($eventsFile) ?: 0;
+        if ($offset > $size)
+            $offset = 0;
+        $fh = fopen($eventsFile, 'rb');
+        if ($fh) {
+            fseek($fh, $offset);
+            $readBytes = 0;
+            while (!feof($fh)) {
+                $line = fgets($fh);
+                if ($line === false)
+                    break;
+                if ($readBytes > 0 && $readBytes + strlen($line) > 262144)
+                    break; // deliver complete lines only; cursor stays at a line boundary
+                $readBytes += strlen($line);
+                $event = json_decode(trim($line), true);
+                if (is_array($event)) {
+                    $normalized = normalizeEvent($event);
+                    if ($normalized !== null)
+                        $events[] = $normalized;
+                }
+            }
+            fclose($fh);
+            $nextCursor = $offset + $readBytes;
+        }
+    }
+
+    echo json_encode([
+        'success' => true,
+        'events' => $events,
+        'nextCursor' => $nextCursor,
+        'done' => ($meta['status'] ?? '') !== 'running',
+        'status' => $meta['status'] ?? null,
+        'validation' => $meta['validation'] ?? null,
+        'errorNote' => $meta['errorNote'] ?? null,
+    ]);
+}
+
+function stopAssistantRun(string $gameId, string $runId): void
+{
+    requireGameDir($gameId);
+    [$meta, $dir] = loadRun($gameId, $runId);
+    $meta = refreshRunMeta($meta, $dir);
+    if (($meta['status'] ?? '') === 'running') {
+        $meta['stopRequestedAt'] = gmdate('c');
+        writeRunMeta($dir, $meta);
+        $pgid = (int) ($meta['pgid'] ?? 0);
+        if ($pgid > 0)
+            exec('kill -TERM ' . escapeshellarg('-' . $pgid) . ' 2>/dev/null');
+        $meta = refreshRunMeta($meta, $dir);
+    }
+    echo json_encode(['success' => true, 'run' => publicRun($meta)]);
+}
+
+function rollbackAssistantRun(string $gameId, string $runId): void
+{
+    $gameDirAbs = requireGameDir($gameId);
+    [$meta, $dir] = loadRun($gameId, $runId);
+    $meta = refreshRunMeta($meta, $dir);
+    if (($meta['status'] ?? '') === 'running')
+        throw new Exception('Wait until the run finishes before rolling back', 409);
+    $snapshotDir = $dir . DIRECTORY_SEPARATOR . 'snapshot';
+    if (($meta['snapshot'] ?? '') !== 'full' || !is_dir($snapshotDir))
+        throw new Exception('No snapshot available for this run', 400);
+
+    foreach (scandir($gameDirAbs) ?: [] as $entry) {
+        if ($entry === '.' || $entry === '..')
+            continue;
+        $path = $gameDirAbs . DIRECTORY_SEPARATOR . $entry;
+        if (is_link($path) || !is_dir($path))
+            unlink($path);
+        else
+            removeTree($path);
+    }
+    copyTreeAll($snapshotDir, $gameDirAbs);
+
+    echo json_encode(['success' => true, 'restoredFrom' => $runId]);
+}
