@@ -252,7 +252,7 @@ export class Game {
             content,
             this.handleAction.bind(this),
             undefined,
-            (sceneKey, groupIndex) => this._captureCheckpoint(sceneKey, groupIndex),
+            (sceneKey, groupIndex) => this._onGroupStart(sceneKey, groupIndex),
         );
     }
 
@@ -293,6 +293,32 @@ export class Game {
         } catch {
             /* progress saving is best-effort and must never break the game */
         }
+    }
+
+    // Group boundary: checkpoint the state produced by previous groups,
+    // then clear overlays. An overlay lives only within the group that
+    // rendered it, so the next group — visual, state-only or a long
+    // blocking action such as runScript — never inherits the previous
+    // beat. A visual rendered by the new group re-activates its
+    // container in the same tick, so consecutive phrases type into the
+    // same box without a jump. Checkpoint restore already starts with
+    // empty overlays, which keeps live and restored states identical.
+    _onGroupStart(sceneKey, groupIndex) {
+        this._captureCheckpoint(sceneKey, groupIndex);
+        this._clearOverlays();
+    }
+
+    _clearOverlays() {
+        const { dialog, choices, sceneTitle } = this.templateWrappers ?? {};
+        dialog?.classList.remove("active");
+        choices?.classList.remove("active");
+        sceneTitle?.classList.add("inactive");
+        if (dialog)
+            dialog.innerHTML = "";
+        if (choices)
+            choices.innerHTML = "";
+        if (sceneTitle)
+            sceneTitle.innerHTML = "";
     }
 
     // Apply the deferred checkpoint visuals once the sprites are in the

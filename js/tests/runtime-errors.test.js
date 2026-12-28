@@ -3,6 +3,7 @@ import { SceneController } from '#/scene.js';
 import { createHandlersMap } from '#/actions.js';
 import { PersonController } from '#/person.js';
 import { Game } from '#/game.js';
+import { Utils } from '#/utils.js';
 import { ExpressionsParser } from '#/lib/expressions/expressions.js';
 
 const makeController = (content, actionsHandler, onActionError = undefined) =>
@@ -330,6 +331,78 @@ const makeController = (content, actionsHandler, onActionError = undefined) =>
     assert.equal(gameStub._loadedSceneKey, '2');
     assert.equal(gameStub._nextGroupCalls, 2);
     assert.equal(gameStub.templateWrappers.dialog.classList.contains('active'), false);
+}
+
+// --- Group boundaries clear overlays: an overlay lives only within the ---
+// --- group that rendered it, so a state-only (or script) group never   ---
+// --- inherits the previous beat — matching checkpoint restore, which    ---
+// --- also starts with empty overlays.                                   ---
+
+{
+    const makeElement = () => {
+        const classes = new Set();
+        return {
+            innerHTML: 'stale',
+            classList: {
+                add: name => classes.add(name),
+                remove: name => classes.delete(name),
+                contains: name => classes.has(name),
+            },
+            appendChild() {},
+        };
+    };
+
+    const wrappers = { dialog: makeElement(), choices: makeElement(), sceneTitle: makeElement() };
+    const game = new Game('test-resource', 'descriptor.toml',
+        { innerHTML: '', firstElementChild: null, appendChild() {} }, wrappers);
+    game.stats = {};
+    game.persons = {};
+    game.backgrounds = {};
+    game.templates = {
+        dialog: { render: () => ({}) },
+        choices: { render: () => ({}) },
+        sceneTitle: { render: () => ({}) },
+    };
+    game.sceneDescriptors = { '1': 'scenes/1.ru.act' };
+
+    const act = [
+        '[0]', 'showPhrase("first beat")', '',
+        '[1]', 'setVar(x, 1)', '',
+        '[2]', 'showPhrase("third beat")',
+    ].join('\n');
+    const originalFetch = Utils.fetch;
+    Utils.fetch = async () => ({ text: async () => act });
+    try {
+        await game._loadScene('1');
+
+        // A visual group renders its own dialog; other overlays stay cleared.
+        wrappers.choices.classList.add('active');
+        wrappers.sceneTitle.classList.remove('inactive');
+        await game.doActionsGroupByKey('0');
+        assert.equal(wrappers.dialog.classList.contains('active'), true);
+        assert.equal(wrappers.choices.classList.contains('active'), false);
+        assert.equal(wrappers.choices.innerHTML, '');
+        assert.equal(wrappers.sceneTitle.classList.contains('inactive'), true);
+
+        // The next group has no visual: the previous beat must not linger
+        // into it (this is what lets a following runScript own the stage).
+        wrappers.dialog.innerHTML = 'rendered phrase';
+        wrappers.sceneTitle.innerHTML = 'stale title';
+        wrappers.sceneTitle.classList.remove('inactive');
+        await game.doActionsGroupByKey('1');
+        assert.equal(game.variables.x, 1);
+        assert.equal(wrappers.dialog.classList.contains('active'), false);
+        assert.equal(wrappers.dialog.innerHTML, '');
+        assert.equal(wrappers.choices.innerHTML, '');
+        assert.equal(wrappers.sceneTitle.classList.contains('inactive'), true);
+        assert.equal(wrappers.sceneTitle.innerHTML, '');
+
+        // A following visual group re-activates its own container.
+        await game.doActionsGroupByKey('2');
+        assert.equal(wrappers.dialog.classList.contains('active'), true);
+    } finally {
+        Utils.fetch = originalFetch;
+    }
 }
 
 // --- movePersonSprite: never-shown person appears, hidden stays hidden ---
