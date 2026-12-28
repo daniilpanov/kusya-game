@@ -30,6 +30,7 @@ export class EditorAssistant {
         this.$sendBtn = document.getElementById('assistantSendBtn');
         this.$stopBtn = document.getElementById('assistantStopBtn');
         this.$rollbackBtn = document.getElementById('assistantRollbackBtn');
+        this.$webToggle = document.getElementById('assistantWebToggle');
 
         this.$toggleBtn?.addEventListener('click', () => this.toggle());
         this.$closeBtn?.addEventListener('click', () => this.close());
@@ -136,7 +137,7 @@ export class EditorAssistant {
         this.updateButtons();
 
         try {
-            const data = await Utils.fetchJSON(`${this.apiBase()}/runs`, { method: 'POST', body: { text } });
+            const data = await Utils.fetchJSON(`${this.apiBase()}/runs`, { method: 'POST', body: { text, web: !!this.$webToggle?.checked } });
             this.runId = data.run.runId;
             this.cursor = 0;
             this.schedulePoll(300);
@@ -285,6 +286,7 @@ export class EditorAssistant {
             this.$sendBtn.disabled = this.running || !this.gameId;
         this.$stopBtn?.classList.toggle('hidden', !this.running);
         this.$input?.toggleAttribute('disabled', this.running || !this.gameId);
+        this.$webToggle?.toggleAttribute('disabled', this.running || !this.gameId);
         this.$toggleBtn?.classList.toggle('assistant-running', this.running);
     }
 }
