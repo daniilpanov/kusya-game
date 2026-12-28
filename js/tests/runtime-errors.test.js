@@ -255,7 +255,10 @@ const makeController = (content, actionsHandler, onActionError = undefined) =>
             sceneTitle: { render: data => { rendered.title.push(data); return {}; } },
         },
         bgWrapper: { innerHTML: '', appendChild() {} },
-        loadSceneByKey(key) { this._loadedSceneKey = key; },
+        sortedSceneKeys: ['1', '2'],
+        currentSceneKeyIndex: 0,
+        loadSceneByKey(key) { this._loadedSceneKey = key; return Promise.resolve(); },
+        doNextActionsGroup() { this._nextGroupCalls = (this._nextGroupCalls ?? 0) + 1; },
     };
     // Mirror Game's binding so delegated this.handlersMap.* calls keep `this`.
     gameStub.handlersMap = Object.fromEntries(
@@ -309,15 +312,24 @@ const makeController = (content, actionsHandler, onActionError = undefined) =>
     assert.equal(gameStub.templateWrappers.choices.classList.contains('active'), false);
     assert.equal(gameStub.templateWrappers.sceneTitle.classList.contains('inactive'), false);
 
-    // gotoScene clears dialog/choices overlays before loading, like
-    // gotoNextScene does, so the previous scene's dialog cannot leak
-    // into the first group of the new scene.
+    // gotoScene clears dialog/choices overlays, loads the scene and
+    // starts its first group (shared _switchToScene with gotoNextScene),
+    // so the previous scene's dialog cannot leak into the new scene and
+    // the player is not left on a blank stage waiting for a click.
     gameStub.templateWrappers.dialog.classList.add('active');
     gameStub.templateWrappers.choices.classList.add('active');
-    handlers.action_gotoScene(['2']);
+    await handlers.action_gotoScene(['2']);
     assert.equal(gameStub._loadedSceneKey, '2');
+    assert.equal(gameStub._nextGroupCalls, 1);
     assert.equal(gameStub.templateWrappers.dialog.classList.contains('active'), false);
     assert.equal(gameStub.templateWrappers.choices.classList.contains('active'), false);
+
+    // gotoNextScene goes through the same switch with the next sorted key.
+    gameStub.templateWrappers.dialog.classList.add('active');
+    await handlers.action_gotoNextScene();
+    assert.equal(gameStub._loadedSceneKey, '2');
+    assert.equal(gameStub._nextGroupCalls, 2);
+    assert.equal(gameStub.templateWrappers.dialog.classList.contains('active'), false);
 }
 
 // --- movePersonSprite: never-shown person appears, hidden stays hidden ---
@@ -510,6 +522,74 @@ const makeController = (content, actionsHandler, onActionError = undefined) =>
             Game.prototype._runEmbeddedScript.call(stub, 'maze_escape', []),
             /script boom/);
         assert.deepEqual(captured, []);
+    }
+}
+
+// --- Scene switch resets stage persons (no carry-over between scenes) ---
+
+{
+    const makePerson = (sprite) => ({
+        currentSprite: sprite,
+        x: 0.2,
+        y: 0.8,
+        hiddenSprite: null,
+        hide() { this.hiddenSprite = this.currentSprite; },
+    });
+    const vi = makePerson('smile');
+    const bob = makePerson('default');
+    Game.prototype._resetStagePersons.call({ persons: { vi, bob } });
+    assert.equal(vi.hiddenSprite, 'smile');
+    assert.equal(bob.hiddenSprite, 'default');
+    assert.equal(vi.currentSprite, undefined);
+    assert.equal(bob.currentSprite, undefined);
+    assert.equal(vi.x, 0.5);
+    assert.equal(vi.y, 0.5);
+
+    // Missing persons map is tolerated (early init / stubs).
+    Game.prototype._resetStagePersons.call({});
+}
+
+// --- Choice click during typing is not swallowed ---
+
+{
+    const makeStub = ({ typerActive }) => {
+        const calls = { interrupted: 0, advanced: 0 };
+        const stub = {
+            scriptRunner: null,
+            needClickButton: true,
+            variables: {},
+            _isActiveBackgroundProcesses: () => typerActive,
+            _interruptActiveBackgroundProcesses: () => { calls.interrupted++; },
+            doNextActionsGroup: () => { calls.advanced++; },
+        };
+        return { stub, calls };
+    };
+
+    // Variant click while the question is still typing: stored + advances.
+    {
+        const { stub, calls } = makeStub({ typerActive: true });
+        Game.prototype.tryDoNextActionsGroup.call(stub, true, { eventChoiceId: 'way', eventChoiceVariant: 'sea' });
+        assert.equal(stub.variables.way, 'sea');
+        assert.equal(calls.interrupted, 1);
+        assert.equal(calls.advanced, 1);
+    }
+
+    // Plain click while typing: only finishes typing, no advance.
+    {
+        const { stub, calls } = makeStub({ typerActive: true });
+        stub.needClickButton = false;
+        Game.prototype.tryDoNextActionsGroup.call(stub, false);
+        assert.equal(calls.interrupted, 1);
+        assert.equal(calls.advanced, 0);
+    }
+
+    // Variant click after typing finished: stores + advances as before.
+    {
+        const { stub, calls } = makeStub({ typerActive: false });
+        Game.prototype.tryDoNextActionsGroup.call(stub, true, { eventChoiceId: 'way', eventChoiceVariant: 'forest' });
+        assert.equal(stub.variables.way, 'forest');
+        assert.equal(calls.interrupted, 0);
+        assert.equal(calls.advanced, 1);
     }
 }
 

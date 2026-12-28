@@ -187,6 +187,20 @@ existing labels; unknown action names are errors; an action before the
 first `[label]` is an error; unbalanced parentheses are an error. The
 parser is strict — keep one action per line.
 
+**Group execution semantics (important):** actions in a group run
+sequentially in the same tick; the engine pauses for a click only
+*between* groups. Visual actions (`showPhrase*`, `showTitle`,
+`showChoice*`) render immediately without waiting, so anything after
+them in the same group — another phrase/title/choice, an
+`if`/`goto`/`gotoNext`/`gotoScene`/`gotoNextScene` jump, or `end()` —
+overwrites/hides them before the player can read or click them. State
+actions (`setVar`, `addStats`, `setBackground`, `movePersonSprite`,
+`hidePerson`) are not lost; they apply in order. Rule: **one readable
+beat per group** — the phrase/title/choice must be the group's last
+visual action, and transitions go in their own following group. Two
+consecutive phrases need two groups. A choice followed by a jump in
+the same group soft-locks (invisible choice).
+
 ### Embedded JS scripts
 
 A script is an ES module at `scripts/<id>.js` (descriptor `[scripts]`),
