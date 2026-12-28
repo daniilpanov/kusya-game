@@ -24,6 +24,7 @@ js/
 ├── person.js       — PersonController: спрайты персонажей
 ├── typer-extension.js — TyperExtension: печатающийся текст для слотов шаблонов (typeText рендерера)
 ├── resource-manager.js — ResourceManager: ассеты игры по путям и id для движка и скриптов (кэш, каталоги дескриптора)
+├── editor-assistant.js — панель ИИ-ассистента в редакторе (серверная часть: assistant/)
 ├── scripts/
 │   ├── script-module.js — валидация контракта встраиваемых скриптов (up/down/run) и загрузка модулей с кэшем
 │   └── script-runner.js — жизненный цикл встраиваемого скрипта (ctx, yieldBack, down, root/signal/save)
@@ -210,6 +211,19 @@ const result = parser.evaluate(); // число, строка или boolean
 
 ---
 
+## ИИ-ассистент создания игр (OpenCode + MCP, `assistant/`)
+
+Панель «🤖 Ассистент» в шапке редактора (`js/editor-assistant.js`) работает только с файлами ВЫБРАННОЙ игры: браузер → PHP (`api/assistant.php`) → эфемерный `opencode run --standalone --agent kusya-assistant --format json` (cwd = папка игры, конфиг генерится на запуск в стейт-директорию) → MCP-сервер `assistant/mcp-server.mjs`. В простое процессов нет; на запуск — один приватный сервер OpenCode и один MCP-процесс.
+
+Разграничение (fail-closed, в глубину):
+
+- Браузер не передаёт пути и session id: PHP берёт gameId только из URL, резолвит `realpath` игры и хранит маппинг `gameId → sessionId` OpenCode в стейте (`KUSYA_ASSISTANT_STATE`, по умолчанию sys temp — вне веб-корня репозитория, иначе `php -S` отдаст состояние статикой).
+- Агент `kusya-assistant`: явный deny-list опасных действий (шелл, встроенные read/edit/glob/grep, web, субагенты, скиллы, `external_directory`, `generate_image`) + guard `*_* deny` перед `allow kusya_*` — так модель не может использовать ни встроенные файловые инструменты, ни чужие MCP-серверы хоста. Catch-all `{"action":"*"}` вместо этого ставить нельзя: эмпирически с ним бесплатные модели OpenCode уходят в `provider.free-limit` (проверено на `big-pickle`, 2026-12-28). `--auto` deny-правила не пробивает. Перед запуском PHP-префлайт (`opencode debug agents --standalone` с тем же конфигом) требует, чтобы агент реально был виден OpenCode, иначе запуск отклоняется вместо работы под чужим агентом.
+- Интернет-режим — тоггл «🌐 Интернет» в панели, флаг `web` на запуск: `websearch` разрешён, `webfetch` — только `https://*`, MCP получает `KUSYA_ALLOW_DOWNLOADS=1` и тул `download_file` (только https без кредов и нестандартных портов, SSRF-гард по резолву на каждом редиекте ≤5, кап 16 МБ и 30 с, только медиа content-type и расширений назначения, запись только внутрь игры через тот же path-guard). Шелл запрещён в обоих режимах: скачивание не требует исполнения, а шелл сломал бы границу игры (чужие игры, код платформы, креды хоста). Агент обязан проверять лицензию источника и перечислять источники/лицензии в финале.
+- MCP-сервер (`assistant/mcp-server.mjs`, ноль npm-зависимостей, legacy-протокол по stdio): корень фиксирован env `KUSYA_GAME_DIR` (строго внутри `KUSYA_GAMES_ROOT`, иначе отказ старта), каждая операция перепроверяет `realpath` существующих предков (`../`, абсолютные пути и симлинки наружу отклоняются). Инструменты: `get_game_context`, `list_files`, `read_file` (только текст, кап 256 КБ, возвращает sha256), `write_file`/`replace_text` (валидация до записи: `.act` — парсер + round-trip, `.toml`, `.json`, синтаксис `.js`; `expectedHash` — защита от гонок с открытым редактором), `search_text`, `copy_file`/`move_file`/`delete_file` (включая бинарные ассеты), `validate_game` (ссылки descriptor'а существуют, все сцены парсятся, экшны известны, цели переходов валидны, слоты шаблонов на месте). Тот же валидатор запускается из PHP после успешного завершения (`--validate`, пост-валидация в meta запуска). Инструкции агента — `assistant/prompt.md`.
+- Жизненный цикл запуска (`assistant/run-launcher.sh`: `setsid` + `flock` на игру + `timeout`): снапшот всей игры перед запуском (кап `ASSISTANT_SNAPSHOT_MAX_MB`=200, иначе запуск без отката), один активный запуск на игру + глобальный кап `ASSISTANT_MAX_CONCURRENT`=2, таймаут `ASSISTANT_TIMEOUT`=900 с, события — поллинг `events.jsonl` по byte-offset с нормализацией в `text`/`tool`/`error`, `stop` (TERM → KILL по процесс-группе), `rollback` из снапшота, чистка старых запусков (последние 5 на игру). Модель пинится env `ASSISTANT_MODEL` (по умолчанию `opencode/big-pickle` — бесплатная модель провайдера `opencode`).
+- Предусловия хоста: бинари `opencode` и `node` в PATH (`KUSYA_OPENCODE_BIN`/`KUSYA_NODE_BIN`). Под docker образу PHP нужны оба бинаря и rw-подмонтирование `resources/games` (сейчас compose монтирует репозиторий `:ro`). Авторизации нет — ассистент наследует dev-модель write-API, ограниченную выбранной игрой и откатом по снапшоту.
+
 ## Редактор сцен (`editor.html` + `js/editor.js`)
 
 `ScenesEditor` — клиентский nocode-редактор .act-файлов. Флоу: выбор игры (`GET /api/games`) → `descriptor.toml` → сцена (ключи из `[scenes]`, файл по полю `RU`) → парсинг через `ActParser`.
@@ -286,6 +300,7 @@ node js/lib/save/progress-save.test.js      # чекпоинты прогрес�
 node js/scripts/script-module.test.js       # валидация и загрузка модулей скриптов
 node js/scripts/script-runner.test.js       # жизненный цикл встраиваемых скриптов
 node js/resource-manager.test.js            # менеджер ресурсов (ByPath/ById, каталоги, кэш)
+node assistant/mcp-server.test.js           # MCP-тулзы ассистента: изоляция путей, валидация .act до записи
 node js/tests/runtime-errors.test.js        # изоляция упавших нод, guards
 ```
 
@@ -330,6 +345,7 @@ resources/games/<game_id>/
 | GET | `/api/games/{gameId}/archive` | скачать игру `.zip` (без `*.bak`) |
 | POST | `/api/games/{gameId}/assets` | загрузка ассета (multipart): `kind=background` → `bg/<файл>` + регистрация в дескрипторе; `kind=sprite` (+`person`, `name`=эмоция) → `sprites/<person>/<emotion>.<ext>` + регистрация персонажа; `kind=template` (+`slot`=dialog/choices/sceneTitle/styles) → корень игры; `kind=script` (+`name`=id) → `scripts/<id>.js` + регистрация в `[scripts]`; `kind=misc` → `misc/<файл>`. `replace=1` — перезапись |
 | POST | `/api/games/{gameId}/scenes/{file}` | перезапись файла сцены (body `{"content": "<act текст>"}`) |
+| * | `/api/games/{gameId}/assistant/...` | ИИ-ассистент: `GET session`, `POST runs`, `GET runs/{runId}`, `GET runs/{runId}/events?after=<offset>`, `POST runs/{runId}/stop`, `POST runs/{runId}/rollback` (см. «ИИ-ассистент создания игр») |
 
 Правила write-эндпоинта (dev-only, без auth): перезаписываются только **существующие** файлы `resources/games/<gameId>/scenes/*.act`; `basename` + `realpath` против path traversal; атомарная запись (tmp+rename) с одноразовым бэкапом `<file>.bak`.
 
