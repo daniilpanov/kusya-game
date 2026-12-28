@@ -51,7 +51,7 @@ All responses are JSON `{success, ...}` or `{success:false, error|errors:[...]}`
 | Anything else | multipart `kind=misc`, `file=@...` → `misc/` |
 | Edit name/description | `POST /api/games/{id}/info` JSON `{"title": "...", "description": "..."}` |
 | Save a scene | `POST /api/games/{id}/scenes/{file}` JSON `{"content": "<full .act text>"}` (existing files only) |
-| AI assistant (human-facing) | Editor header button «🤖 Ассистент»: server-side OpenCode + scoped MCP tools, limited to the selected game's files, snapshot + rollback per run (`api/assistant.php`). The panel internet toggle (`web: true` per run) additionally enables websearch, https-only webfetch and the SSRF-guarded media-only `download_file` MCP tool; shell stays denied in both modes. Agents building games through this API do not need it. |
+| AI assistant (human-facing) | Editor header button «🤖 Ассистент»: server-side OpenCode + scoped MCP tools, limited to the selected game's files, snapshot + rollback per run (`api/assistant.php`). The panel internet toggle (`web: true` per run) additionally enables websearch, https-only webfetch and the SSRF-guarded media-only `download_file` MCP tool; shell stays denied in both modes. Per-game chat sessions live in panel tabs (history rebuilt from run logs); after a run finishes, validation *errors* auto-spawn a fix follow-up in the same session (warnings are only reported). Point-mode buttons (mini-game/templates/story) prepend focused instructions per run, and the attach button imports .txt/.docx sources (docx images extracted to `misc/imported/` with a manifest and `[IMAGE n]` placeholders in `misc/source.md`). Agents building games through this API do not need it. |
 | Duplicate game | `POST /api/games/{id}/duplicate` JSON `{"newId":"...","title":"..."}` |
 | Download whole game | `GET /api/games/{id}/archive?format=zip\|tar.gz&scope=all\|assets` |
 | Download chosen templates | `POST /api/games/{id}/download-templates` JSON `{"files":["dialog_template.html"]}` |
@@ -270,6 +270,15 @@ would run in the editor page.
   rebuilding the exact step is the script's job; `down` does not run on
   page reload, so `up` must be idempotent. A finished script's slot is
   cleared by the engine.
+- **Self-check after writing:** walk `up→run→down` in the code before
+  finishing: every controller field is initialized before first use
+  (take `root` from `ctx.root` — a cached `null` makes `up()` throw
+  and the mini-game silently never appears), `run()` must return a
+  promise that stays pending until `yieldBack()` (an async
+  setup-only `run` ends the script instantly and `down()` wipes the
+  UI), and drag ghosts need `pointer-events: none` (otherwise
+  `elementFromPoint` hits the ghost itself, never the slot) with
+  client coordinates converted via the layer's bounding rect/scale.
 
 Validation: the editor imports the file and checks the three exports
 **before** upload (top-level code executes in the editor page — keep it
