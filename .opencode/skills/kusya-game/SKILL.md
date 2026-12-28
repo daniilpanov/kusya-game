@@ -128,8 +128,29 @@ title needs `data-slot="title"`. Text is inserted as text, not HTML
 container (`%`, `cqh`), never `100dvw`/`100dvh` — the editor scales the
 stage.
 
-Copy the demo game's templates (`resources/games/game_1_demo/`) as the
-starting point for a new game's look.
+Games created via the API are scaffolded with working defaults for all
+four files (`dialog_template.html`, `choices_template.html`,
+`scene_title_template.html`, `styles.css` at the game root, registered
+in `[templates]`). Read those files before restyling a template
+instead of writing markup from scratch. Minimal shapes:
+
+- dialog: `<template data-template="dialog"><div><span data-slot="author"></span><span data-slot="text"></span></div></template>`
+- choices: `<template data-template="choices"><div><span data-slot="author"></span><span data-slot="text"></span><div data-slot="items"><button data-item-template><span data-slot="value"></span></button></div></div></template>`
+- sceneTitle: `<template data-template="sceneTitle"><span data-slot="title"></span></template>`
+
+Class names inside templates are free; appearance lives in the
+registered `styles.css` (`[templates] styles`).
+
+**Narrow-screen safety:** most players open games on phones, so
+templates must wrap at ~360px wide. Text blocks get
+`overflow-wrap: anywhere; hyphens: auto`, flex/grid children that hold
+text get `min-width: 0`, and buttons/blocks never use bare fixed
+`min-width` values (use `min(320px, 100%)` style caps) or
+`white-space: nowrap` on text. Keep edge padding at least the device
+safe-area insets (`env(safe-area-inset-*)`) so text is not clipped by
+rounded corners or notches, and sanity-check mentally with a long
+unbroken word and a long choice variant — both must wrap inside the
+box at 360px.
 
 ## .act syntax
 
@@ -255,7 +276,7 @@ are ByPath-only by exact path. Reference example: the demo game's
    emotions/sprites if assets exist), locations/backgrounds, scene
    outline, choices and branches, variables/stats the story tracks.
 2. **Create the game** via API (`POST /api/games`) or scaffold the folder
-   above locally with copied demo templates.
+   above locally with the minimal templates from Templates v2 above.
 3. **Place assets.** Upload each image with its kind (background /
    sprite with person+emotion / template / script / misc) so it registers itself;
    locally, put files in `bg/`, `sprites/<person>/`, `misc/` and add the
