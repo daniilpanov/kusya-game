@@ -593,4 +593,43 @@ const makeController = (content, actionsHandler, onActionError = undefined) =>
     }
 }
 
+// --- Person appearance: positioned before unhide, fades in via opacity ---
+
+{
+    globalThis.window = { innerWidth: 1280, innerHeight: 720 };
+
+    const ops = [];
+    const spriteEl = {
+        style: {},
+        offsetWidth: 100,
+        classList: {
+            classes: new Set(['hidden']),
+            add(name) { this.classes.add(name); ops.push(`add:${name}`); },
+            remove(name) {
+                this.classes.delete(name);
+                const positioned = Boolean(
+                    spriteEl.style.left || spriteEl.style.right
+                    || spriteEl.style.top || spriteEl.style.bottom || spriteEl.style.transform);
+                ops.push(`remove:${name}:positioned=${positioned}`);
+            },
+            contains(name) { return this.classes.has(name); },
+        },
+    };
+    const person = new PersonController('Vi', { default: spriteEl });
+    person.show('default');
+
+    assert.equal(spriteEl.classList.contains('hidden'), false);
+    assert.equal(spriteEl.classList.contains('no-transition'), false);
+    assert.equal(person.currentSprite, 'default');
+    // Unhide happened only after position styles were applied, with the
+    // no-transition guard active around the placement (no fly-in from
+    // the top-left corner; appearance is the opacity fade only).
+    const unhideIndex = ops.findIndex(op => op.startsWith('remove:hidden'));
+    assert.ok(unhideIndex >= 0 && ops[unhideIndex].endsWith('positioned=true'), `unhide op: ${ops[unhideIndex]}`);
+    const noTransitionAdd = ops.indexOf('add:no-transition');
+    const noTransitionRemove = ops.findIndex(op => op.startsWith('remove:no-transition'));
+    assert.ok(noTransitionAdd >= 0 && noTransitionAdd < unhideIndex);
+    assert.ok(noTransitionRemove >= 0 && noTransitionRemove < unhideIndex);
+}
+
 console.log('All runtime error tests passed!');

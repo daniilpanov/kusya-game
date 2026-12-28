@@ -80,6 +80,12 @@
     pointer-events: none;
 }
 
+/* Placement while appearing (see PersonController.show): jump straight
+   to the anchor, then fade in via the opacity transition. */
+.character.no-transition {
+    transition: none;
+}
+
 .character img {
     width: 100%;
     height: 100%;
