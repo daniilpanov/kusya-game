@@ -182,13 +182,28 @@ function removeTreeCreate(string $dir): void
 function defaultStylesCss(): string
 {
     return <<<'CSS'
+.ng--dialog-wrapper {
+    box-sizing: border-box;
+    width: 100%;
+    max-width: 800px;
+    margin: 0 auto;
+    padding: 16px 20px calc(16px + env(safe-area-inset-bottom, 0px));
+    padding-left: max(20px, env(safe-area-inset-left, 0px));
+    padding-right: max(20px, env(safe-area-inset-right, 0px));
+    border-radius: 16px;
+}
 .ng--author {
     background-color: darkred;
     color: white;
+    overflow-wrap: anywhere;
 }
 .ng--title {
     width: 100%;
     height: 100%;
+    box-sizing: border-box;
+    padding: 24px;
+    padding-left: max(24px, env(safe-area-inset-left, 0px));
+    padding-right: max(24px, env(safe-area-inset-right, 0px));
     display: grid;
     align-content: center;
     justify-content: center;
@@ -197,35 +212,60 @@ function defaultStylesCss(): string
     font-size: xxx-large;
     font-family: "Comic Sans MS", "Comic Sans", cursive;
     text-align: center;
+    overflow-wrap: anywhere;
+    hyphens: auto;
 }
 .ng--text {
     background-color: white;
     color: black;
+    overflow-wrap: anywhere;
+    hyphens: auto;
+}
+.ng--choices-wrapper {
+    box-sizing: border-box;
+    width: 100%;
+    max-width: 800px;
+    margin: 0 auto;
+    padding: 20px;
+    padding-left: max(20px, env(safe-area-inset-left, 0px));
+    padding-right: max(20px, env(safe-area-inset-right, 0px));
+    padding-bottom: max(20px, env(safe-area-inset-bottom, 0px));
+    border-radius: 16px;
 }
 .ng--choices-author {
     font-size: 24px;
     color: white;
+    overflow-wrap: anywhere;
 }
 .ng--choices-text {
     font-size: 28px;
     color: white;
     margin-bottom: 16px;
+    overflow-wrap: anywhere;
+    hyphens: auto;
 }
 .ng--choice-box {
     display: flex;
     flex-direction: column;
     gap: 12px;
     align-items: center;
+    box-sizing: border-box;
+    width: 100%;
 }
 .ng--choice-box button {
     background-color: darkred;
     color: white;
     border-radius: 999px;
     border: none;
-    min-width: 320px;
+    box-sizing: border-box;
+    width: 100%;
+    max-width: 580px;
+    min-width: min(320px, 100%);
     padding: 14px 28px;
     font-size: 22px;
     cursor: pointer;
+    overflow-wrap: anywhere;
+    hyphens: auto;
 }
 CSS;
 }
