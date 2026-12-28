@@ -408,38 +408,48 @@ function pruneRuns(string $gameId): void
 
 // --- Generated OpenCode config + preflight -----------------------------------
 
-function buildRunConfig(string $runDirPath, string $gameDirAbs): string
+function buildRunConfig(string $runDirPath, string $gameDirAbs, bool $webMode = false): string
 {
     $GamesRoot = realpath(gamesRootPath());
     $prompt = @file_get_contents(repoRoot() . '/assistant/prompt.md');
     if ($prompt === false)
         throw new Exception('Assistant prompt file is missing', 500);
 
+    // Explicit deny list instead of a catch-all {"action":"*"} deny:
+    // empirically the catch-all makes OpenCode free-tier models fail
+    // with provider.free-limit (verified live against
+    // opencode/big-pickle), while explicit denies + a *_* guard work.
+    // Shell stays denied in both modes; web mode only swaps the
+    // websearch/webfetch denies for scoped allows (https fetches only).
+    $permissions = [
+        ['action' => 'shell', 'resource' => '*', 'effect' => 'deny'],
+        ['action' => 'edit', 'resource' => '*', 'effect' => 'deny'],
+        ['action' => 'read', 'resource' => '*', 'effect' => 'deny'],
+        ['action' => 'glob', 'resource' => '*', 'effect' => 'deny'],
+        ['action' => 'grep', 'resource' => '*', 'effect' => 'deny'],
+        ['action' => 'subagent', 'resource' => '*', 'effect' => 'deny'],
+        ['action' => 'skill', 'resource' => '*', 'effect' => 'deny'],
+        ['action' => 'question', 'resource' => '*', 'effect' => 'deny'],
+        ['action' => 'external_directory', 'resource' => '*', 'effect' => 'deny'],
+        ['action' => 'generate_image', 'resource' => '*', 'effect' => 'deny'],
+    ];
+    if ($webMode) {
+        $permissions[] = ['action' => 'websearch', 'resource' => '*', 'effect' => 'allow'];
+        $permissions[] = ['action' => 'webfetch', 'resource' => '*', 'effect' => 'deny'];
+        $permissions[] = ['action' => 'webfetch', 'resource' => 'https://*', 'effect' => 'allow'];
+    } else {
+        $permissions[] = ['action' => 'webfetch', 'resource' => '*', 'effect' => 'deny'];
+        $permissions[] = ['action' => 'websearch', 'resource' => '*', 'effect' => 'deny'];
+    }
+    $permissions[] = ['action' => '*_*', 'resource' => '*', 'effect' => 'deny'];
+    $permissions[] = ['action' => 'kusya_*', 'resource' => '*', 'effect' => 'allow'];
+
     $agent = [
         'mode' => 'primary',
         'description' => 'Kusya Novell game AI assistant. Works only on the selected game files via the kusya MCP tools.',
         'model' => assistantModel(),
         'prompt' => $prompt,
-        // Explicit deny list instead of a catch-all {"action":"*"} deny:
-        // empirically the catch-all makes OpenCode free-tier models fail
-        // with provider.free-limit (verified live against
-        // opencode/big-pickle), while explicit denies + a *_* guard work.
-        'permissions' => [
-            ['action' => 'shell', 'resource' => '*', 'effect' => 'deny'],
-            ['action' => 'edit', 'resource' => '*', 'effect' => 'deny'],
-            ['action' => 'read', 'resource' => '*', 'effect' => 'deny'],
-            ['action' => 'glob', 'resource' => '*', 'effect' => 'deny'],
-            ['action' => 'grep', 'resource' => '*', 'effect' => 'deny'],
-            ['action' => 'subagent', 'resource' => '*', 'effect' => 'deny'],
-            ['action' => 'webfetch', 'resource' => '*', 'effect' => 'deny'],
-            ['action' => 'websearch', 'resource' => '*', 'effect' => 'deny'],
-            ['action' => 'skill', 'resource' => '*', 'effect' => 'deny'],
-            ['action' => 'question', 'resource' => '*', 'effect' => 'deny'],
-            ['action' => 'external_directory', 'resource' => '*', 'effect' => 'deny'],
-            ['action' => 'generate_image', 'resource' => '*', 'effect' => 'deny'],
-            ['action' => '*_*', 'resource' => '*', 'effect' => 'deny'],
-            ['action' => 'kusya_*', 'resource' => '*', 'effect' => 'allow'],
-        ],
+        'permissions' => $permissions,
     ];
     $config = [
         '$schema' => 'https://opencode.ai/config.json',
@@ -452,6 +462,7 @@ function buildRunConfig(string $runDirPath, string $gameDirAbs): string
             'environment' => [
                 'KUSYA_GAMES_ROOT' => $GamesRoot,
                 'KUSYA_GAME_DIR' => $gameDirAbs,
+                'KUSYA_ALLOW_DOWNLOADS' => $webMode ? '1' : '0',
             ],
         ]]],
     ];
@@ -512,6 +523,7 @@ function createAssistantRun(string $gameId): void
     $gameDirAbs = requireGameDir($gameId);
     $payload = readJsonBody();
     $text = trim((string) ($payload['text'] ?? ''));
+    $webMode = !empty($payload['web']);
     if ($text === '')
         throw new Exception('Prompt text must not be empty', 400);
     if (strlen($text) > 32768)
@@ -538,7 +550,7 @@ function createAssistantRun(string $gameId): void
         throw new Exception('Failed to create run directory', 500);
 
     try {
-        $configDir = buildRunConfig($dir, $gameDirAbs);
+        $configDir = buildRunConfig($dir, $gameDirAbs, $webMode);
         assistantPreflight($configDir);
 
         // Pre-run snapshot of the whole game for rollback (size-capped).
@@ -560,6 +572,7 @@ function createAssistantRun(string $gameId): void
             'gameDir' => $gameDirAbs,
             'status' => 'running',
             'snapshot' => $snapshotMode,
+            'webMode' => $webMode,
             'sessionId' => $sessionId !== '' ? $sessionId : null,
             'startedAt' => gmdate('c'),
             'pid' => 0,
@@ -606,6 +619,7 @@ function publicRun(array $meta): array
         'gameId' => $meta['gameId'] ?? null,
         'status' => $meta['status'] ?? null,
         'snapshot' => $meta['snapshot'] ?? null,
+        'webMode' => (bool) ($meta['webMode'] ?? false),
         'startedAt' => $meta['startedAt'] ?? null,
         'endedAt' => $meta['endedAt'] ?? null,
         'exitCode' => $meta['exitCode'] ?? null,

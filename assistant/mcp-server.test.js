@@ -6,6 +6,7 @@
 
 import assert from 'node:assert/strict';
 import { spawn, execFile } from 'node:child_process';
+import https from 'node:https';
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import os from 'node:os';
@@ -144,9 +145,65 @@ function check(name, fn) {
     }
 }
 
+// Local HTTPS fixture for download_file: self-signed loopback cert
+// (throwaway test fixture, EC P-256, SAN IP 127.0.0.1); the MCP child
+// trusts it via NODE_EXTRA_CA_CERTS.
+const TLS_KEY_PEM = `-----BEGIN PRIVATE KEY-----
+MIGHAgEAMBMGByqGSM49AgEGCCqGSM49AwEHBG0wawIBAQQgf3R9LeF1tkifebxV
+DiEp/dvImBsK0xs2Be1vDNASFLqhRANCAASniEqKlL3ZwhfGd7nY24gjplosX/1N
+jFXj1KdmH3Cv8NgHhUv0WRxQo3ocqIa4d0Xz95Ov370ZV0PNCoW/DZyr
+-----END PRIVATE KEY-----
+`;
+const TLS_CERT_PEM = `-----BEGIN CERTIFICATE-----
+MIIBPDCB46ADAgECAhRlGG6Wxu8atRKO/vSSe9dqh55vqzAKBggqhkjOPQQDAjAU
+MRIwEAYDVQQDDAkxMjcuMC4wLjEwHhcNMjYxMjI3MTI1MzA2WhcNMzYxMjI1MTI1
+MzA2WjAUMRIwEAYDVQQDDAkxMjcuMC4wLjEwWTATBgcqhkjOPQIBBggqhkjOPQMB
+BwNCAASniEqKlL3ZwhfGd7nY24gjplosX/1NjFXj1KdmH3Cv8NgHhUv0WRxQo3oc
+qIa4d0Xz95Ov370ZV0PNCoW/DZyroxMwETAPBgNVHREECDAGhwR/AAABMAoGCCqG
+SM49BAMCA0gAMEUCIQC+WjDS1XkyYVpG6SDo5i4xnkoWhNQUmxCo7rF5UqL15gIg
+UlGb3Zk6jwAJ9b9DZkNkL/LPPQA46Kc/KwFjVhNb0oM=
+-----END CERTIFICATE-----
+`;
+const tlsKeyPath = path.join(base, 'test-key.pem');
+const tlsCertPath = path.join(base, 'test-cert.pem');
+fs.writeFileSync(tlsKeyPath, TLS_KEY_PEM);
+fs.writeFileSync(tlsCertPath, TLS_CERT_PEM);
+const pngBytes = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 1, 2, 3]);
+const tlsServer = https.createServer(
+    { key: fs.readFileSync(tlsKeyPath), cert: fs.readFileSync(tlsCertPath) },
+    (req, res) => {
+        if (req.url === '/img.png') {
+            res.writeHead(200, { 'content-type': 'image/png', 'content-length': pngBytes.length });
+            res.end(pngBytes);
+        } else if (req.url === '/redir') {
+            res.writeHead(302, { location: '/img.png' });
+            res.end();
+        } else if (req.url === '/big.png') {
+            const big = Buffer.alloc(2048, 7);
+            res.writeHead(200, { 'content-type': 'image/png', 'content-length': big.length });
+            res.end(big);
+        } else if (req.url === '/text') {
+            res.writeHead(200, { 'content-type': 'text/plain' });
+            res.end('hello');
+        } else {
+            res.writeHead(404);
+            res.end();
+        }
+    },
+);
+await new Promise((resolve) => tlsServer.listen(0, '127.0.0.1', resolve));
+const tlsBase = `https://127.0.0.1:${tlsServer.address().port}`;
+
 const child = spawn('node', [serverPath], {
     cwd: gameDir,
-    env: { ...process.env, KUSYA_GAMES_ROOT: gamesRoot },
+    env: {
+        ...process.env,
+        KUSYA_GAMES_ROOT: gamesRoot,
+        KUSYA_ALLOW_DOWNLOADS: '1',
+        KUSYA_DOWNLOAD_ALLOW_LOOPBACK: '1',
+        KUSYA_DOWNLOAD_MAX_BYTES: '1024',
+        NODE_EXTRA_CA_CERTS: tlsCertPath,
+    },
     stdio: ['pipe', 'pipe', 'pipe'],
 });
 const rpc = new RpcClient(child);
@@ -162,7 +219,7 @@ try {
     check('tools/list exposes the scoped toolset', () => {
         const names = toolsList.result.tools.map((t) => t.name).sort();
         assert.deepEqual(names, [
-            'copy_file', 'delete_file', 'get_game_context', 'list_files', 'move_file',
+            'copy_file', 'delete_file', 'download_file', 'get_game_context', 'list_files', 'move_file',
             'read_file', 'replace_text', 'search_text', 'validate_game', 'write_file',
         ]);
     });
@@ -299,6 +356,45 @@ try {
         assert.equal(deleteDir.isError, true);
     });
 
+    const downloaded = await rpc.tool('download_file', { url: `${tlsBase}/img.png`, path: 'misc/dl.png' });
+    check('download_file fetches media into the game', () => {
+        assert.equal(downloaded.isError, false, downloaded.raw);
+        assert.deepEqual([...fs.readFileSync(path.join(gameDir, 'misc/dl.png'))], [...pngBytes]);
+        assert.equal(downloaded.body.contentType, 'image/png');
+        assert.equal(downloaded.body.size, pngBytes.length);
+    });
+    const redirected = await rpc.tool('download_file', { url: `${tlsBase}/redir`, path: 'misc/dl2.png' });
+    check('download_file follows redirects', () => {
+        assert.equal(redirected.isError, false, redirected.raw);
+        assert.ok(redirected.body.finalUrl.endsWith('/img.png'));
+    });
+    const httpRejected = await rpc.tool('download_file', { url: `http://127.0.0.1:${tlsServer.address().port}/img.png`, path: 'misc/dl3.png' });
+    check('download_file rejects plain http', () => {
+        assert.equal(httpRejected.isError, true);
+        assert.match(httpRejected.raw, /https/i);
+    });
+    const privateRejected = await rpc.tool('download_file', { url: 'https://10.0.0.1/img.png', path: 'misc/dl4.png' });
+    check('download_file blocks private addresses', () => {
+        assert.equal(privateRejected.isError, true);
+        assert.match(privateRejected.raw, /non-public/i);
+    });
+    const codeDest = await rpc.tool('download_file', { url: `${tlsBase}/img.png`, path: 'scripts/evil.js' });
+    check('download_file refuses code destinations', () => {
+        assert.equal(codeDest.isError, true);
+        assert.match(codeDest.raw, /media/i);
+    });
+    const typeMismatch = await rpc.tool('download_file', { url: `${tlsBase}/text`, path: 'misc/dl5.png' });
+    check('download_file refuses non-media content types', () => {
+        assert.equal(typeMismatch.isError, true);
+        assert.match(typeMismatch.raw, /content type/i);
+    });
+    const oversize = await rpc.tool('download_file', { url: `${tlsBase}/big.png`, path: 'misc/big.png' });
+    check('download_file enforces the size cap', () => {
+        assert.equal(oversize.isError, true);
+        assert.match(oversize.raw, /too large/i);
+        assert.ok(!fs.existsSync(path.join(gameDir, 'misc/big.png')));
+    });
+
     const search = await rpc.tool('search_text', { query: 'showTitle', path: 'scenes/1.ru.act' });
     check('search_text finds literal matches with line numbers', () => {
         assert.equal(search.isError, false, search.raw);
@@ -374,5 +470,28 @@ try {
     });
 }
 
+// Downloads stay off without KUSYA_ALLOW_DOWNLOADS (separate spawn, stock env).
+{
+    const offlineChild = spawn('node', [serverPath], {
+        cwd: gameDir,
+        env: { ...process.env, KUSYA_GAMES_ROOT: gamesRoot },
+        stdio: ['pipe', 'pipe', 'pipe'],
+    });
+    const offlineRpc = new RpcClient(offlineChild);
+    try {
+        await offlineRpc.call('initialize', { protocolVersion: '2024-11-05', capabilities: {}, clientInfo: { name: 'test', version: '0' } });
+        offlineRpc.notify('notifications/initialized', {});
+        const res = await offlineRpc.tool('download_file', { url: `${tlsBase}/img.png`, path: 'misc/offline.png' });
+        check('download_file is disabled without the env flag', () => {
+            assert.equal(res.isError, true);
+            assert.match(res.raw, /disabled/i);
+            assert.ok(!fs.existsSync(path.join(gameDir, 'misc/offline.png')));
+        });
+    } finally {
+        offlineChild.kill('SIGKILL');
+    }
+}
+
+tlsServer.close();
 fs.rmSync(base, { recursive: true, force: true });
 console.log('All MCP server tests passed!');

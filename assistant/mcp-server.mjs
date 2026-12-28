@@ -13,6 +13,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import crypto from 'node:crypto';
+import dns from 'node:dns/promises';
 import readline from 'node:readline';
 import vm from 'node:vm';
 import { ActParser } from '../js/lib/act/act-parser.js';
@@ -430,6 +431,83 @@ function validateGame(root) {
 
 // --- Tools ------------------------------------------------------------------
 
+// --- Downloads (web mode only) ---------------------------------------------
+// Enabled per run by PHP via KUSYA_ALLOW_DOWNLOADS=1 (panel internet
+// toggle). https only, no credentials, default ports only; every hop's
+// host must resolve exclusively to public addresses (SSRF guard), and
+// only media content types/extensions are accepted — downloaded files
+// are game assets (rendered/played), never executed.
+
+const DOWNLOAD_MAX_BYTES = Number.parseInt(process.env.KUSYA_DOWNLOAD_MAX_BYTES ?? '', 10) || 16 * 1024 * 1024;
+const DOWNLOAD_TIMEOUT_MS = 30000;
+const MEDIA_EXTENSIONS_FOR_DOWNLOAD = new Map(Object.entries({
+    '.png': ['image/png'],
+    '.jpg': ['image/jpeg'],
+    '.jpeg': ['image/jpeg'],
+    '.gif': ['image/gif'],
+    '.webp': ['image/webp'],
+    '.avif': ['image/avif'],
+    '.mp3': ['audio/mpeg', 'audio/mp3'],
+    '.ogg': ['audio/ogg', 'application/ogg', 'video/ogg'],
+    '.wav': ['audio/wav', 'audio/x-wav'],
+    '.mp4': ['video/mp4'],
+    '.webm': ['video/webm'],
+    '.mov': ['video/quicktime'],
+}));
+
+function isPublicIp(ip) {
+    if (ip.includes(':')) {
+        const lower = ip.toLowerCase();
+        if (lower === '::1' || lower === '::')
+            return false;
+        if (/^fe[89ab]/.test(lower))
+            return false; // fe80::/10 link-local
+        if (lower.startsWith('fc') || lower.startsWith('fd'))
+            return false; // fc00::/7 unique-local
+        const mapped = lower.match(/^::ffff:(\d+\.\d+\.\d+\.\d+)$/);
+        if (mapped)
+            return isPublicIp(mapped[1]);
+        return true;
+    }
+    const parts = ip.split('.').map(Number);
+    if (parts.length !== 4 || parts.some((n) => !Number.isInteger(n) || n < 0 || n > 255))
+        return false;
+    const [a, b] = parts;
+    if (a === 10 || a === 127 || a === 0)
+        return false;
+    if (a === 172 && b >= 16 && b <= 31)
+        return false;
+    if (a === 192 && b === 168)
+        return false;
+    if (a === 169 && b === 254)
+        return false;
+    if (a === 100 && b >= 64 && b <= 127)
+        return false;
+    if (a === 192 && b === 0)
+        return false;
+    if (a === 198 && (b === 18 || b === 19))
+        return false;
+    if (a >= 224)
+        return false;
+    return true;
+}
+
+async function assertPublicHost(hostname) {
+    let addresses;
+    try {
+        addresses = await dns.lookup(hostname, { all: true });
+    } catch {
+        fail(`Cannot resolve download host: ${hostname}`);
+    }
+    const allowLoopback = process.env.KUSYA_DOWNLOAD_ALLOW_LOOPBACK === '1';
+    for (const { address } of addresses) {
+        if (allowLoopback && (address === '127.0.0.1' || address === '::1'))
+            continue;
+        if (!isPublicIp(address))
+            fail(`Download URL host resolves to a non-public address: ${hostname}`);
+    }
+}
+
 function makeTools(root) {
     const treeList = (relPath) => walkEntries(root, root)
         .filter((e) => e.rel === relPath || e.rel.startsWith(`${relPath}/`));
@@ -674,6 +752,129 @@ function makeTools(root) {
                     fail(`File not found: ${relPath}`);
                 fs.unlinkSync(abs);
                 return { deleted: relPath };
+            },
+        },
+        {
+            name: 'download_file',
+            description: 'Download a media file (image/audio/video) from an https URL into the game. Web mode only (panel internet toggle): SSRF-guarded, size-capped, media content types only — code and archives are rejected.',
+            inputSchema: {
+                type: 'object',
+                properties: {
+                    url: { type: 'string', description: 'https URL of the media file' },
+                    path: { type: 'string', description: 'Destination path inside the game, e.g. bg/sea.jpg or misc/theme.mp3' },
+                },
+                required: ['url', 'path'],
+            },
+            handler: async ({ url, path: rel } = {}) => {
+                if (process.env.KUSYA_ALLOW_DOWNLOADS !== '1')
+                    fail('Downloads are disabled in this run (enable the internet toggle in the assistant panel)');
+                if (typeof url !== 'string' || !url)
+                    fail('url must be a non-empty string');
+                const { abs, relPath } = resolveInside(root, rel);
+                const ext = path.extname(relPath).toLowerCase();
+                const allowedTypes = MEDIA_EXTENSIONS_FOR_DOWNLOAD.get(ext);
+                if (!allowedTypes)
+                    fail(`download_file accepts media destinations only (png/jpg/gif/webp/avif/mp3/ogg/wav/mp4/webm/mov), got: ${relPath}`);
+
+                let current;
+                try {
+                    current = new URL(url);
+                } catch {
+                    fail(`Invalid download URL: ${url}`);
+                }
+
+                const chunks = [];
+                let total = 0;
+                let finalUrl = '';
+                let contentType = '';
+                for (let hop = 0; hop <= 5; hop++) {
+                    if (current.protocol !== 'https:')
+                        fail(`Only https download URLs are allowed: ${current}`);
+                    if (current.username || current.password)
+                        fail('Download URLs with credentials are not allowed');
+                    if (current.port && current.port !== '443'
+                        && process.env.KUSYA_DOWNLOAD_ALLOW_LOOPBACK !== '1')
+                        fail(`Non-default download ports are not allowed: ${current.port}`);
+                    await assertPublicHost(current.hostname);
+
+                    const controller = new AbortController();
+                    const timer = setTimeout(() => controller.abort(), DOWNLOAD_TIMEOUT_MS);
+                    let response;
+                    try {
+                        response = await fetch(current, {
+                            redirect: 'manual',
+                            signal: controller.signal,
+                            headers: { 'user-agent': 'KusyaAssistant/1.0', accept: 'image/*,audio/*,video/*' },
+                        });
+                    } catch (error) {
+                        clearTimeout(timer);
+                        fail(`Download failed for ${current}: ${error.message}`);
+                    }
+
+                    if ([301, 302, 303, 307, 308].includes(response.status)) {
+                        clearTimeout(timer);
+                        const location = response.headers.get('location');
+                        if (!location)
+                            fail(`Download redirect without Location (HTTP ${response.status})`);
+                        if (hop === 5)
+                            fail('Too many download redirects');
+                        current = new URL(location, current);
+                        continue;
+                    }
+                    if (!response.ok) {
+                        clearTimeout(timer);
+                        fail(`Download failed: HTTP ${response.status} for ${current}`);
+                    }
+
+                    contentType = (response.headers.get('content-type') ?? '').split(';')[0].trim().toLowerCase();
+                    if (contentType && contentType !== 'application/octet-stream' && !allowedTypes.includes(contentType)) {
+                        clearTimeout(timer);
+                        fail(`Refusing non-media content type ${contentType} for ${relPath}`);
+                    }
+                    const declared = Number.parseInt(response.headers.get('content-length') ?? '', 10);
+                    if (Number.isFinite(declared) && declared > DOWNLOAD_MAX_BYTES) {
+                        clearTimeout(timer);
+                        fail(`Download too large (${declared} bytes, limit ${DOWNLOAD_MAX_BYTES})`);
+                    }
+                    if (!response.body) {
+                        clearTimeout(timer);
+                        fail('Download returned an empty body');
+                    }
+                    try {
+                        const reader = response.body.getReader();
+                        for (;;) {
+                            const { done, value } = await reader.read();
+                            if (done)
+                                break;
+                            total += value.byteLength;
+                            if (total > DOWNLOAD_MAX_BYTES) {
+                                await reader.cancel().catch(() => {});
+                                fail(`Download too large (limit ${DOWNLOAD_MAX_BYTES} bytes)`);
+                            }
+                            chunks.push(Buffer.from(value));
+                        }
+                    } finally {
+                        clearTimeout(timer);
+                    }
+                    finalUrl = current.href;
+                    break;
+                }
+                if (!finalUrl)
+                    fail('Download failed: no response');
+
+                const buffer = Buffer.concat(chunks, total);
+                if (buffer.length === 0)
+                    fail('Download returned an empty file');
+                fs.mkdirSync(path.dirname(abs), { recursive: true });
+                const tmp = `${abs}.kusya-tmp-${process.pid}-${crypto.randomBytes(4).toString('hex')}`;
+                try {
+                    fs.writeFileSync(tmp, buffer);
+                    fs.renameSync(tmp, abs);
+                } catch (error) {
+                    try { fs.unlinkSync(tmp); } catch { /* best effort */ }
+                    throw error;
+                }
+                return { path: relPath, size: buffer.length, contentType: contentType || 'application/octet-stream', finalUrl };
             },
         },
         {
