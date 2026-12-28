@@ -145,24 +145,14 @@ const baseState = () => ({
     clearProgress('resources/games/game_a', storage);
     assert.equal(hasProgress('/resources/games/game_a', storage), false);
 
-    // a legacy checkpoint under the un-normalized key migrates on load
+    // checkpoints written under the pre-normalization raw key are not
+    // read anymore (no legacy fallback by design; project is local-only)
     const legacyKey = 'kusya-progress:v2:/resources/games/game_a';
     storage.setItem(legacyKey, JSON.stringify({
         ...baseState(), version: 2, gameResource: '/resources/games/game_a', savedAt: 123,
     }));
-    const migrated = loadProgress('resources/games/game_a', storage);
-    assert.equal(migrated.sceneKey, '1');
-    assert.equal(migrated.gameResource, 'resources/games/game_a');
-    assert.equal(storage.getItem(legacyKey), null);
-    assert.ok(storage.getItem('kusya-progress:v2:resources/games/game_a'));
-
-    // clearing also removes a legacy-key checkpoint written directly
-    const storage2 = makeStorage();
-    storage2.setItem(legacyKey, JSON.stringify({
-        ...baseState(), version: 2, gameResource: '/resources/games/game_a', savedAt: 123,
-    }));
-    clearProgress('resources/games/game_a', storage2);
-    assert.equal(storage2.getItem(legacyKey), null);
+    assert.equal(loadProgress('resources/games/game_a', storage), null);
+    assert.equal(hasProgress('/resources/games/game_a', storage), false);
 }
 
 console.log('All progress-save tests passed!');
