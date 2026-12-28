@@ -25,10 +25,18 @@ export class PersonController {
         if (!sprite)
             throw new Error(`Sprite "${spriteName}" not found for person "${this.name}"`);
 
-        sprite.classList.remove("hidden");
         this.currentSprite = spriteName;
 
+        // Place the sprite before unhiding it: offsets of a sprite that
+        // was never positioned are unset, and `transition: all` would
+        // animate them from the top-left corner. Suppress the transition
+        // for the placement (invisible anyway), force a reflow, then let
+        // the opacity transition fade the sprite in.
+        sprite.classList.add("no-transition");
         this.updatePosition();
+        void sprite.offsetWidth;
+        sprite.classList.remove("no-transition");
+        sprite.classList.remove("hidden");
     }
 
     hide() {
