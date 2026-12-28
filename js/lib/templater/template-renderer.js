@@ -1,14 +1,14 @@
 export class TemplateRenderer {
-    static isV2(root) {
+    static isValid(root) {
         return !!root?.querySelector?.('template[data-template]');
     }
 
     constructor(root, { requiredSlots = [], typeText = null } = {}) {
-        if (!TemplateRenderer.isV2(root))
+        if (!TemplateRenderer.isValid(root))
             throw new Error('Template must be a <template data-template> with data-slot slots');
 
         this.typeText = typeText;
-        this.isV2 = true;
+        this.isValid = true;
 
         const templateElement = root.querySelector('template[data-template]');
         this.templateElement = templateElement;
