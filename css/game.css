@@ -32,6 +32,32 @@
     resize: both;
 }
 
+/* Embedded-script layer: above the background, under the persons.
+   Transparent and click-through by default; interactive script
+   elements opt in with the script-interactive class. */
+.script-layer {
+    position: absolute;
+    top: 0;
+    left: 0;
+    width: 100%;
+    height: 100%;
+    background: transparent;
+    pointer-events: none;
+}
+
+.script-layer-root {
+    position: absolute;
+    top: 0;
+    left: 0;
+    width: 100%;
+    height: 100%;
+    pointer-events: none;
+}
+
+.script-layer .script-interactive {
+    pointer-events: auto;
+}
+
 .characters-container {
     position: absolute;
     top: 0;

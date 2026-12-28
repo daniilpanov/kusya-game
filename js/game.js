@@ -6,6 +6,9 @@ import { SceneController } from '#/scene.js';
 import { createHandlersMap } from '#/actions.js';
 import { TyperExtension } from '#/typer-extension.js';
 import { saveProgress, loadProgress, clearProgress } from '#/lib/save/progress-save.js';
+import { ResourceManager } from '#/resource-manager.js';
+import { ScriptModuleLoader } from '#/scripts/script-module.js';
+import { ScriptRunner } from '#/scripts/script-runner.js';
 
 export class Game {
     lang = "RU";
@@ -22,6 +25,8 @@ export class Game {
     persons = undefined;
     templates = undefined;
     backgrounds = undefined;
+    resources = undefined;
+    scriptRunner = undefined;
 
     constructor(gameResource, descriptorUri, bgWrapper, templateWrappers) {
         this.bgWrapper = bgWrapper;
@@ -32,6 +37,11 @@ export class Game {
         this.variables = {};
         this._lastCheckpoint = null;
         this._pendingProgressVisuals = null;
+        this._scriptLoader = new ScriptModuleLoader();
+        this._scriptModules = new Map();
+        this._scriptCheckpointStates = {};
+        this._actionContext = null;
+        this._generatedRunSeq = 0;
 
         this.handlersMap = Object.fromEntries(
             Object.entries(createHandlersMap()).map(([key, func]) => ([key, func.bind(this)])),
@@ -52,6 +62,42 @@ export class Game {
                 stats[statsKey].value = 0;
         }
         this.stats = stats;
+
+        // Resource manager over the descriptor, shared with embedded
+        // scripts as ctx.resources. All registered scripts are loaded
+        // and validated up front: a broken module is a fatal load error,
+        // not a surprise in the middle of a playthrough.
+        this.resources = new ResourceManager({
+            gameResource: this.gameResource,
+            descriptor,
+            lang: this.lang,
+            scriptLoader: this._scriptLoader,
+        });
+        for (const scriptId of Object.keys(descriptor.scripts ?? {})) {
+            try {
+                this._scriptModules.set(scriptId, await this.resources.loadScriptModuleById(scriptId));
+            } catch (error) {
+                throw new Error(`Script "${scriptId}" is invalid: ${error.message}`);
+            }
+        }
+        this.scriptRunner = new ScriptRunner({
+            game: this,
+            resources: this.resources,
+            layerElement: this.templateWrappers.scriptLayer
+                ?? (typeof document !== 'undefined' ? document.getElementById('scriptLayer') : null),
+            resolveModule: scriptId => {
+                const mod = this._scriptModules.get(scriptId);
+                if (!mod)
+                    throw new Error(`Script "${scriptId}" not found`);
+                return mod;
+            },
+            getRestoredState: runId => {
+                const slot = this._scriptCheckpointStates?.[runId];
+                return slot ? JSON.parse(JSON.stringify(slot.state)) : null;
+            },
+            persistState: (runId, scriptId, state) => this._persistScriptState(runId, scriptId, state),
+            clearState: runId => this._clearScriptState(runId),
+        });
 
         // Load templates and its styles
         const templates = {};
@@ -152,6 +198,7 @@ export class Game {
                     if (this.stats?.[statsKey])
                         this.stats[statsKey].value = value;
                 this._pendingProgressVisuals = saved;
+                this._scriptCheckpointStates = JSON.parse(JSON.stringify(saved.scripts ?? {}));
                 this.sceneController.currentActionsGroupIndex = saved.groupIndex - 1;
                 this._lastCheckpoint = saved;
                 restored = true;
@@ -177,6 +224,9 @@ export class Game {
     }
 
     async _loadScene(key) {
+        // Replacing the scene ends any running embedded script.
+        this.scriptRunner?.teardown();
+
         const scenePath = this.sceneDescriptors[key];
 
         if (!scenePath)
@@ -224,6 +274,7 @@ export class Game {
                         .filter(([, value]) => Number.isFinite(value))),
                 background: backgroundEntry?.[0] ?? null,
                 persons,
+                scripts: JSON.parse(JSON.stringify(this._scriptCheckpointStates ?? {})),
             };
             saveProgress(this.gameResource, this._lastCheckpoint);
         } catch {
@@ -263,6 +314,62 @@ export class Game {
         }
     }
 
+    // Live script-state slots: ctx.save() writes here and re-persists the
+    // current checkpoint immediately, so a reload mid-script resumes the
+    // script even though its group has not finished yet.
+    _syncScriptStatesIntoCheckpoint() {
+        if (this._lastCheckpoint)
+            this._lastCheckpoint.scripts = JSON.parse(JSON.stringify(this._scriptCheckpointStates ?? {}));
+    }
+
+    _persistScriptState(runId, scriptId, state) {
+        this._scriptCheckpointStates[runId] = { scriptId, state };
+        this._syncScriptStatesIntoCheckpoint();
+        if (this._lastCheckpoint)
+            saveProgress(this.gameResource, this._lastCheckpoint);
+    }
+
+    _clearScriptState(runId) {
+        if (!(runId in (this._scriptCheckpointStates ?? {})))
+            return;
+        delete this._scriptCheckpointStates[runId];
+        this._syncScriptStatesIntoCheckpoint();
+        if (this._lastCheckpoint)
+            saveProgress(this.gameResource, this._lastCheckpoint);
+    }
+
+    async _runEmbeddedScript(scriptId, args = []) {
+        if (!this.scriptRunner)
+            throw new Error('Embedded script runner is not initialized');
+
+        // Deterministic runId from the scene position, so a restored
+        // checkpoint finds this exact slot when the group re-executes.
+        // Programmatic calls (from another script) get a generated id.
+        const context = this._actionContext;
+        const runId = context?.sceneKey !== undefined
+            ? `${context.sceneKey}:${context.groupKey}:${context.actionIndex}`
+            : `generated:${scriptId}:${++this._generatedRunSeq}`;
+
+        await this.scriptRunner.start({ scriptId, runId, args });
+
+        // A finished script takes its checkpoint slot with it, and the
+        // next checkpoint would normally land only at the next group —
+        // until then a reload would replay the whole (script) group.
+        // When the script was the group's last action and the scene did
+        // not jump away meanwhile, capture that next boundary right now
+        // with the already-current visuals/variables/stats.
+        const sc = this.sceneController;
+        if (context?.sceneKey !== undefined && sc && sc.sceneKey === context.sceneKey) {
+            const groupIndex = sc.groupIndexMap?.[String(context.groupKey)];
+            const group = groupIndex !== undefined ? sc.groups?.[groupIndex] : undefined;
+            if (group
+                && sc.currentActionsGroupIndex === groupIndex
+                && context.actionIndex === group.actions.length - 1
+                && groupIndex + 1 < sc.groups.length)
+                this._captureCheckpoint(sc.sceneKey, groupIndex + 1);
+        }
+    }
+
     saveProgressNow() {
         if (!this._lastCheckpoint) {
             const groupIndex = this.sceneController?.currentActionsGroupIndex;
@@ -270,6 +377,8 @@ export class Game {
                 this.sortedSceneKeys?.[this.currentSceneKeyIndex],
                 groupIndex !== undefined && groupIndex >= 0 ? groupIndex : 0,
             );
+        } else {
+            this._syncScriptStatesIntoCheckpoint();
         }
         return this._lastCheckpoint
             ? saveProgress(this.gameResource, this._lastCheckpoint)
@@ -277,17 +386,25 @@ export class Game {
     }
 
     clearProgressSave() {
+        this.scriptRunner?.teardown();
+        this._scriptCheckpointStates = {};
         this._lastCheckpoint = null;
         clearProgress(this.gameResource);
     }
 
-    handleAction({ name, args }) {
+    async handleAction({ name, args }, context = undefined) {
         const handler = this.handlersMap[`action_${name}`];
 
         if (!handler)
             throw new Error(`Unknown action "${name}"`);
 
-        return handler(args);
+        const previousContext = this._actionContext;
+        this._actionContext = context ?? null;
+        try {
+            return await handler(args);
+        } finally {
+            this._actionContext = previousContext;
+        }
     }
 
     showFatalError(message) {
@@ -341,6 +458,10 @@ export class Game {
     }
 
     tryDoNextActionsGroup(isButtonClicked, { eventChoiceId, eventChoiceVariant } = {}) {
+        // While an embedded script runs it owns all clicks on the stage.
+        if (this.scriptRunner?.isActive())
+            return;
+
         if (this.needClickButton && !isButtonClicked)
             return;
 

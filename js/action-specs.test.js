@@ -64,13 +64,17 @@ const samples = {
     addVar: [{ name: 'bonus', value: 'score ** 2' }],
     cloneVar: [{ from: 'a', to: 'b' }],
     addStats: [{ stat: 'alive', value: 'bonus' }],
+    runScript: [
+        { scriptId: 'clicker', args: [] },
+        { scriptId: 'clicker', args: ['5', 'hello'] },
+    ],
 };
 
 
 for (const [name, cases] of Object.entries(samples)) {
     const spec = describeAction(name);
     for (const values of cases) {
-        const args = formValuesToArgs(spec, values, values.choices ?? []);
+        const args = formValuesToArgs(spec, values, values.choices ?? values.args ?? []);
         const line = new ActSerializer()._serializeAction({ name, args });
         const { groups } = new ActParser({ content: `[t]\n${line}` }).parse();
         const node = groups[0].actions[0];
@@ -79,9 +83,10 @@ for (const [name, cases] of Object.entries(samples)) {
         const forward = argsToFormValues(spec, node.args);
         assert.equal(forward.ok, true, `${name}: ${line}`);
 
-        const normalize = ({ choices, ...rest }) => JSON.stringify({
+        const normalize = ({ choices, args: restArgs, ...rest }) => JSON.stringify({
             ...rest,
             ...(choices ? { choices: choices.filter(v => v.trim() !== '') } : {}),
+            ...(restArgs ? { args: restArgs.filter(v => String(v).trim() !== '') } : {}),
         });
         assert.equal(normalize(forward.values), normalize(values), `${name}: ${line}`);
     }

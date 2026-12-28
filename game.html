@@ -22,6 +22,9 @@
     <!-- Фон сцены -->
     <div class="scene-background" id="sceneBackground"></div>
 
+    <!-- Слой встраиваемых JS-скриптов: над фоном, под персонажами -->
+    <div class="script-layer" id="scriptLayer"></div>
+
     <!-- Контейнер для персонажей -->
     <div class="characters-container" id="charactersContainer"></div>
 
@@ -97,6 +100,7 @@
             dialog: document.getElementById("dialogueContainer"),
             choices: document.getElementById("choicesContainer"),
             sceneTitle: document.getElementById("sceneTitle"),
+            scriptLayer: document.getElementById("scriptLayer"),
         },
     );
     window.game = game;

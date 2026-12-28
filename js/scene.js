@@ -47,9 +47,14 @@ export class SceneController {
         // and reported via onActionError, then execution continues.
         // Nested groups report their own failures internally and resolve,
         // so they are not reported again here.
-        for (const action of group.actions) {
+        for (let actionIndex = 0; actionIndex < group.actions.length; ++actionIndex) {
+            const action = group.actions[actionIndex];
             try {
-                await this.actionsHandler(action);
+                await this.actionsHandler(action, {
+                    sceneKey: this.sceneKey,
+                    groupKey: group.key,
+                    actionIndex,
+                });
             } catch (error) {
                 this.onActionError({
                     sceneKey: this.sceneKey,

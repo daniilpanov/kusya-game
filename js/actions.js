@@ -187,6 +187,9 @@ export const createHandlersMap = () => ({
     action_gotoScene([ sceneKey ]) {
         return this.loadSceneByKey(sceneKey);
     },
+    async action_runScript([ scriptId, ...args ]) {
+        return this._runEmbeddedScript(String(scriptId), args);
+    },
     action_end() {
         this.clearProgressSave?.();
         window.location.href = `/?finished=${this.gameResource}`;

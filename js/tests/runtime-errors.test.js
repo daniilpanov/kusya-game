@@ -207,8 +207,8 @@ const makeController = (content, actionsHandler, onActionError = undefined) =>
 
 {
     const gameLike = { handlersMap: {} };
-    assert.throws(
-        () => Game.prototype.handleAction.call(gameLike, { name: 'nope', args: [] }),
+    await assert.rejects(
+        Game.prototype.handleAction.call(gameLike, { name: 'nope', args: [] }),
         /Unknown action "nope"/
     );
 }
@@ -418,6 +418,72 @@ const makeController = (content, actionsHandler, onActionError = undefined) =>
     // Second application is a no-op.
     Game.prototype.applyRestoredVisuals.call(restored);
     assert.equal(restored.persons.vi.spritesMap.smile.classList.contains('hidden'), false);
+}
+
+// --- Embedded script completion advances the checkpoint when it is the
+// group's last action, so a reload while waiting for the next-group click
+// does not replay the finished script ---
+
+{
+    const makeStub = ({ actionIndex = 1, groupActions = 2, groupCount = 7, cursor = 5, fail = false } = {}) => {
+        const captured = [];
+        const stub = {
+            _generatedRunSeq: 0,
+            _actionContext: { sceneKey: '1', groupKey: '31', actionIndex },
+            scriptRunner: {
+                start: async () => { if (fail) throw new Error('script boom'); },
+            },
+            sceneController: {
+                sceneKey: '1',
+                currentActionsGroupIndex: cursor,
+                groupIndexMap: { 31: 5 },
+                groups: Array.from({ length: groupCount }, (_, i) => ({
+                    key: String(i),
+                    actions: i === 5 ? Array.from({ length: groupActions }, () => ({})) : [{}],
+                })),
+            },
+            _captureCheckpoint(sceneKey, groupIndex) { captured.push([sceneKey, groupIndex]); },
+        };
+        return { stub, captured };
+    };
+
+    // last action of the group, next group exists: checkpoint advances
+    {
+        const { stub, captured } = makeStub();
+        await Game.prototype._runEmbeddedScript.call(stub, 'maze_escape', []);
+        assert.deepEqual(captured, [['1', 6]]);
+    }
+
+    // script is not the group's last action: no advance (remaining
+    // actions of the group must still run before the next boundary)
+    {
+        const { stub, captured } = makeStub({ actionIndex: 0 });
+        await Game.prototype._runEmbeddedScript.call(stub, 'maze_escape', []);
+        assert.deepEqual(captured, []);
+    }
+
+    // script group is the last group of the scene: nowhere to advance to
+    {
+        const { stub, captured } = makeStub({ groupCount: 6 });
+        await Game.prototype._runEmbeddedScript.call(stub, 'maze_escape', []);
+        assert.deepEqual(captured, []);
+    }
+
+    // the script itself jumped elsewhere meanwhile: no advance
+    {
+        const { stub, captured } = makeStub({ cursor: 0 });
+        await Game.prototype._runEmbeddedScript.call(stub, 'maze_escape', []);
+        assert.deepEqual(captured, []);
+    }
+
+    // a failing script propagates and does not advance the checkpoint
+    {
+        const { stub, captured } = makeStub({ fail: true });
+        await assert.rejects(
+            Game.prototype._runEmbeddedScript.call(stub, 'maze_escape', []),
+            /script boom/);
+        assert.deepEqual(captured, []);
+    }
 }
 
 console.log('All runtime error tests passed!');
