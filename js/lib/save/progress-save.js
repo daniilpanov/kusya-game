@@ -17,7 +17,25 @@
 
 export const PROGRESS_VERSION = 2;
 
-const storageKeyFor = gameResource => `kusya-progress:v${PROGRESS_VERSION}:${gameResource}`;
+// The same game is referenced with and without a leading slash
+// ('/resources/games/x' from the API/index, 'resources/games/x' from
+// direct links) — normalize so both spellings share one checkpoint.
+// Saves written before normalization live under the raw key and are
+// migrated to the canonical key on first load.
+const normalizeGameResource = value => (typeof value === 'string'
+    ? value.replace(/^\/+/, '').replace(/\/+$/, '')
+    : value);
+
+const storageKeyFor = gameResource => `kusya-progress:v${PROGRESS_VERSION}:${normalizeGameResource(gameResource)}`;
+const legacyStorageKeyFor = gameResource => `kusya-progress:v${PROGRESS_VERSION}:${gameResource}`;
+
+// Canonical key first, then the pre-normalization spellings a checkpoint
+// may still live under (as passed by the caller, or slash-prefixed).
+const storageKeysFor = gameResource => [
+    storageKeyFor(gameResource),
+    legacyStorageKeyFor(gameResource),
+    legacyStorageKeyFor(`/${normalizeGameResource(gameResource)}`),
+].filter((key, index, keys) => keys.indexOf(key) === index);
 
 function defaultStorage() {
     try {
@@ -81,7 +99,8 @@ export function validateProgress(state, gameResource) {
         return null;
     if (typeof state.gameResource !== 'string' || !state.gameResource)
         return null;
-    if (gameResource !== undefined && state.gameResource !== gameResource)
+    if (gameResource !== undefined
+        && normalizeGameResource(state.gameResource) !== normalizeGameResource(gameResource))
         return null;
     if (typeof state.sceneKey !== 'string' || !state.sceneKey)
         return null;
@@ -135,7 +154,7 @@ export function validateProgress(state, gameResource) {
 
     return {
         version: PROGRESS_VERSION,
-        gameResource: state.gameResource,
+        gameResource: normalizeGameResource(state.gameResource),
         sceneKey: state.sceneKey,
         groupIndex: state.groupIndex,
         variables,
@@ -173,10 +192,27 @@ export function loadProgress(gameResource, storage = null) {
         return null;
 
     try {
-        const raw = store.getItem(storageKeyFor(gameResource));
+        const keys = storageKeysFor(gameResource);
+        let raw = null;
+        let foundKey = null;
+        for (const key of keys) {
+            raw = store.getItem(key);
+            if (raw) {
+                foundKey = key;
+                break;
+            }
+        }
         if (!raw)
             return null;
-        return validateProgress(JSON.parse(raw), gameResource);
+        const loaded = validateProgress(JSON.parse(raw), gameResource);
+        if (loaded && foundKey !== keys[0]) {
+            // Migrate the pre-normalization checkpoint to the canonical key.
+            try {
+                store.setItem(keys[0], JSON.stringify(loaded));
+                store.removeItem(foundKey);
+            } catch { /* migration is best-effort */ }
+        }
+        return loaded;
     } catch {
         return null;
     }
@@ -188,7 +224,8 @@ export function clearProgress(gameResource, storage = null) {
         return;
 
     try {
-        store.removeItem(storageKeyFor(gameResource));
+        for (const key of storageKeysFor(gameResource))
+            store.removeItem(key);
     } catch {
         /* best-effort */
     }
