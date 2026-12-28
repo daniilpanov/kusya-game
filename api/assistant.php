@@ -4,7 +4,12 @@
 // with a generated config that pins the agent to the selected game.
 //
 //   GET  /api/games/{id}/assistant/session
-//   POST /api/games/{id}/assistant/runs                {text}
+//   GET|POST /api/games/{id}/assistant/sessions        list/create chat sessions
+//   POST /api/games/{id}/assistant/sessions/{sid}/activate
+//   POST /api/games/{id}/assistant/sessions/{sid}/rename
+//   DELETE /api/games/{id}/assistant/sessions/{sid}
+//   GET  /api/games/{id}/assistant/sessions/{sid}/history
+//   POST /api/games/{id}/assistant/runs                {text, sessionId?, web?}
 //   GET  /api/games/{id}/assistant/runs/{runId}        status
 //   GET  /api/games/{id}/assistant/runs/{runId}/events?after=<offset>
 //   POST /api/games/{id}/assistant/runs/{runId}/stop
@@ -34,6 +39,30 @@ try {
     if ($rest === ['session']) {
         requireMethod('GET');
         getAssistantSession($gameId);
+    } elseif ($rest === ['sessions']) {
+        if ($_SERVER['REQUEST_METHOD'] === 'GET')
+            getAssistantSessions($gameId);
+        elseif ($_SERVER['REQUEST_METHOD'] === 'POST')
+            createAssistantSession($gameId);
+        else
+            throw new Exception('Method not allowed', 405);
+    } elseif (count($rest) >= 2 && $rest[0] === 'sessions') {
+        $assistantSessionId = $rest[1];
+        if (count($rest) === 2) {
+            requireMethod('DELETE');
+            deleteAssistantSession($gameId, $assistantSessionId);
+        } elseif ($rest[2] === 'activate' && count($rest) === 3) {
+            requireMethod('POST');
+            activateAssistantSession($gameId, $assistantSessionId);
+        } elseif ($rest[2] === 'rename' && count($rest) === 3) {
+            requireMethod('POST');
+            renameAssistantSession($gameId, $assistantSessionId);
+        } elseif ($rest[2] === 'history' && count($rest) === 3) {
+            requireMethod('GET');
+            getAssistantSessionHistory($gameId, $assistantSessionId);
+        } else {
+            throw new Exception('Not found', 404);
+        }
     } elseif ($rest === ['runs']) {
         requireMethod('POST');
         createAssistantRun($gameId);
@@ -226,26 +255,106 @@ function repoRoot(): string
     return dirname(__DIR__);
 }
 
-function sessionMapPath(string $gameId): string
+// --- Per-game chat sessions (panel tabs) -------------------------------------
+// Store: games/<id>.sessions.json =
+// { sessions: [{id, title, opencodeSessionId, createdAt, updatedAt}],
+//   activeSessionId }
+// A fresh store starts with a single default "main" session.
+
+function sessionsStorePath(string $gameId): string
 {
-    return assistantStateDir() . DIRECTORY_SEPARATOR . 'games' . DIRECTORY_SEPARATOR . $gameId . '.json';
+    return assistantStateDir() . DIRECTORY_SEPARATOR . 'games' . DIRECTORY_SEPARATOR . $gameId . '.sessions.json';
 }
 
-function readSessionMap(string $gameId): array
+function saveSessionsStore(string $gameId, array $store): void
 {
-    $path = sessionMapPath($gameId);
-    if (!file_exists($path))
-        return ['sessionId' => null];
-    $data = json_decode(file_get_contents($path), true);
-    return is_array($data) ? $data : ['sessionId' => null];
+    atomicWriteJson(sessionsStorePath($gameId), $store);
 }
 
-function saveSessionId(string $gameId, string $sessionId): void
+function readSessionsStore(string $gameId): array
 {
-    atomicWriteJson(sessionMapPath($gameId), [
-        'sessionId' => $sessionId,
-        'updatedAt' => gmdate('c'),
-    ]);
+    ensureStateDirs();
+    $path = sessionsStorePath($gameId);
+    if (file_exists($path)) {
+        $data = json_decode(file_get_contents($path), true);
+        if (is_array($data) && isset($data['sessions']) && is_array($data['sessions']) && $data['sessions'] !== []) {
+            $ids = array_column($data['sessions'], 'id');
+            if (!in_array($data['activeSessionId'] ?? null, $ids, true))
+                $data['activeSessionId'] = $data['sessions'][0]['id'];
+            return $data;
+        }
+    }
+
+    $now = gmdate('c');
+    $store = [
+        'sessions' => [[
+            'id' => 'main',
+            'title' => 'Основная',
+            'opencodeSessionId' => null,
+            'createdAt' => $now,
+            'updatedAt' => $now,
+        ]],
+        'activeSessionId' => 'main',
+    ];
+    saveSessionsStore($gameId, $store);
+    return $store;
+}
+
+function findSessionEntry(array $store, ?string $sessionId): ?array
+{
+    foreach ($store['sessions'] as $entry) {
+        if (($entry['id'] ?? null) === $sessionId)
+            return $entry;
+    }
+    return null;
+}
+
+function activeSessionEntry(array $store): array
+{
+    return findSessionEntry($store, $store['activeSessionId'] ?? null)
+        ?? $store['sessions'][0];
+}
+
+function resolveAssistantSession(string $gameId, ?string $sessionId): array
+{
+    $store = readSessionsStore($gameId);
+    $entry = ($sessionId !== null && $sessionId !== '')
+        ? findSessionEntry($store, $sessionId)
+        : null;
+    $entry ??= activeSessionEntry($store);
+    return [$store, $entry];
+}
+
+function touchSessionOpencodeId(string $gameId, ?string $assistantSessionId, string $opencodeSessionId): void
+{
+    if (!$assistantSessionId)
+        return;
+    $store = readSessionsStore($gameId);
+    foreach ($store['sessions'] as &$entry) {
+        if (($entry['id'] ?? null) === $assistantSessionId) {
+            $entry['opencodeSessionId'] = $opencodeSessionId;
+            $entry['updatedAt'] = gmdate('c');
+            saveSessionsStore($gameId, $store);
+            return;
+        }
+    }
+    unset($entry);
+}
+
+function isValidAssistantSessionId(string $sessionId): bool
+{
+    return (bool) preg_match('/^(main|chat-[\w-]+)$/', $sessionId);
+}
+
+function sessionOut(array $entry, ?string $activeRunId = null): array
+{
+    return [
+        'id' => $entry['id'],
+        'title' => $entry['title'] ?? 'Чат',
+        'updatedAt' => $entry['updatedAt'] ?? null,
+        'hasSession' => !empty($entry['opencodeSessionId']),
+        'activeRunId' => $activeRunId,
+    ];
 }
 
 function runDir(string $runId): string
@@ -326,8 +435,7 @@ function refreshRunMeta(array $meta, string $dir): array
         if ($sessionId !== null) {
             $meta['sessionId'] = $sessionId;
             $changed = true;
-            if (empty(readSessionMap($meta['gameId'])['sessionId']))
-                saveSessionId($meta['gameId'], $sessionId);
+            touchSessionOpencodeId($meta['gameId'], $meta['assistantSessionId'] ?? null, $sessionId);
         }
     }
     $pgid = (int) ($meta['pgid'] ?? 0);
@@ -383,25 +491,30 @@ function refreshRunMeta(array $meta, string $dir): array
     return $meta;
 }
 
-function activeRunForGame(string $gameId): ?array
+function activeRunForGame(string $gameId, ?string $assistantSessionId = null): ?array
 {
     foreach (listGameRuns($gameId) as $run) {
         $meta = refreshRunMeta($run['meta'], $run['dir']);
-        if (($meta['status'] ?? '') === 'running')
-            return $meta;
+        if (($meta['status'] ?? '') !== 'running')
+            continue;
+        if ($assistantSessionId !== null && ($meta['assistantSessionId'] ?? null) !== $assistantSessionId)
+            continue;
+        return $meta;
     }
     return null;
 }
 
 function pruneRuns(string $gameId): void
 {
-    $keptFinished = 0;
+    // Keep the newest finished runs per chat session (history source).
+    $keptBySession = [];
     foreach (listGameRuns($gameId) as $run) {
         $meta = refreshRunMeta($run['meta'], $run['dir']);
         if (($meta['status'] ?? '') === 'running')
             continue;
-        $keptFinished++;
-        if ($keptFinished > 5)
+        $key = (string) ($meta['assistantSessionId'] ?? '');
+        $keptBySession[$key] = ($keptBySession[$key] ?? 0) + 1;
+        if ($keptBySession[$key] > 5)
             removeTree($run['dir']);
     }
 }
@@ -502,19 +615,170 @@ function assistantPreflight(string $configDir): void
 
 // --- Endpoints ----------------------------------------------------------------
 
+function sessionsListOut(string $gameId, array $store): array
+{
+    $active = activeRunForGame($gameId);
+    return array_map(
+        fn($entry) => sessionOut($entry, (($active['assistantSessionId'] ?? null) === ($entry['id'] ?? null)) ? ($active['runId'] ?? null) : null),
+        $store['sessions'],
+    );
+}
+
 function getAssistantSession(string $gameId): void
 {
     requireGameDir($gameId);
     ensureStateDirs();
 
+    $store = readSessionsStore($gameId);
+    $entry = activeSessionEntry($store);
     $active = activeRunForGame($gameId);
     $runs = listGameRuns($gameId);
     echo json_encode([
         'success' => true,
         'gameId' => $gameId,
-        'hasSession' => !empty(readSessionMap($gameId)['sessionId']),
+        'hasSession' => !empty($entry['opencodeSessionId'] ?? null),
         'activeRunId' => $active['runId'] ?? null,
         'lastRunId' => $runs[0]['meta']['runId'] ?? null,
+        'activeSessionId' => $entry['id'],
+        'sessions' => sessionsListOut($gameId, $store),
+    ]);
+}
+
+function getAssistantSessions(string $gameId): void
+{
+    requireGameDir($gameId);
+    $store = readSessionsStore($gameId);
+    $active = activeRunForGame($gameId);
+    echo json_encode([
+        'success' => true,
+        'gameId' => $gameId,
+        'sessions' => sessionsListOut($gameId, $store),
+        'activeSessionId' => $store['activeSessionId'],
+        'activeRunId' => $active['runId'] ?? null,
+    ]);
+}
+
+function createAssistantSession(string $gameId): void
+{
+    requireGameDir($gameId);
+    $store = readSessionsStore($gameId);
+    $payload = json_decode(file_get_contents('php://input'), true);
+    $title = is_array($payload) ? trim((string) ($payload['title'] ?? '')) : '';
+    if ($title === '')
+        $title = 'Чат ' . (count($store['sessions']) + 1);
+    $now = gmdate('c');
+    $entry = [
+        'id' => 'chat-' . gmdate('YmdHis') . '-' . bin2hex(random_bytes(3)),
+        'title' => mb_substr($title, 0, 40),
+        'opencodeSessionId' => null,
+        'createdAt' => $now,
+        'updatedAt' => $now,
+    ];
+    $store['sessions'][] = $entry;
+    $store['activeSessionId'] = $entry['id'];
+    saveSessionsStore($gameId, $store);
+    echo json_encode([
+        'success' => true,
+        'session' => sessionOut($entry),
+        'activeSessionId' => $entry['id'],
+        'sessions' => sessionsListOut($gameId, $store),
+    ]);
+}
+
+function requireAssistantSessionEntry(string $gameId, string $sessionId): array
+{
+    if (!isValidAssistantSessionId($sessionId))
+        throw new Exception('Chat session not found', 404);
+    $store = readSessionsStore($gameId);
+    $entry = findSessionEntry($store, $sessionId);
+    if (!$entry)
+        throw new Exception('Chat session not found', 404);
+    return [$store, $entry];
+}
+
+function activateAssistantSession(string $gameId, string $sessionId): void
+{
+    requireGameDir($gameId);
+    [$store] = requireAssistantSessionEntry($gameId, $sessionId);
+    $store['activeSessionId'] = $sessionId;
+    saveSessionsStore($gameId, $store);
+    echo json_encode(['success' => true, 'activeSessionId' => $sessionId]);
+}
+
+function renameAssistantSession(string $gameId, string $sessionId): void
+{
+    requireGameDir($gameId);
+    $payload = readJsonBody();
+    $title = trim((string) ($payload['title'] ?? ''));
+    if ($title === '')
+        throw new Exception('Title must not be empty', 400);
+    [$store] = requireAssistantSessionEntry($gameId, $sessionId);
+    foreach ($store['sessions'] as &$entry) {
+        if ($entry['id'] === $sessionId) {
+            $entry['title'] = mb_substr($title, 0, 60);
+            $entry['updatedAt'] = gmdate('c');
+        }
+    }
+    unset($entry);
+    saveSessionsStore($gameId, $store);
+    echo json_encode(['success' => true, 'sessions' => sessionsListOut($gameId, $store), 'activeSessionId' => $store['activeSessionId']]);
+}
+
+function deleteAssistantSession(string $gameId, string $sessionId): void
+{
+    requireGameDir($gameId);
+    [$store] = requireAssistantSessionEntry($gameId, $sessionId);
+    $store['sessions'] = array_values(array_filter(
+        $store['sessions'],
+        fn($entry) => ($entry['id'] ?? null) !== $sessionId,
+    ));
+    if ($store['sessions'] === []) {
+        $now = gmdate('c');
+        $store['sessions'] = [[
+            'id' => 'main',
+            'title' => 'Основная',
+            'opencodeSessionId' => null,
+            'createdAt' => $now,
+            'updatedAt' => $now,
+        ]];
+    }
+    if (!findSessionEntry($store, $store['activeSessionId'] ?? null))
+        $store['activeSessionId'] = $store['sessions'][0]['id'];
+    saveSessionsStore($gameId, $store);
+    echo json_encode(['success' => true, 'sessions' => sessionsListOut($gameId, $store), 'activeSessionId' => $store['activeSessionId']]);
+}
+
+function getAssistantSessionHistory(string $gameId, string $sessionId): void
+{
+    requireGameDir($gameId);
+    requireAssistantSessionEntry($gameId, $sessionId);
+
+    $runs = array_values(array_filter(
+        listGameRuns($gameId),
+        fn($run) => ($run['meta']['assistantSessionId'] ?? null) === $sessionId,
+    ));
+    $runs = array_reverse($runs); // listGameRuns is newest-first
+
+    $events = [];
+    $activeRunId = null;
+    $activeCursor = 0;
+    foreach ($runs as $index => $run) {
+        $meta = refreshRunMeta($run['meta'], $run['dir']);
+        [$runEvents, $cursor] = readNormalizedEvents($run['dir'] . DIRECTORY_SEPARATOR . 'events.jsonl', 0, 4 * 262144);
+        if ($index > 0)
+            $events[] = ['kind' => 'system', 'text' => '— Запуск ' . ($meta['startedAt'] ?? '') . ' —'];
+        $events = array_merge($events, $runEvents);
+        if (($meta['status'] ?? '') === 'running') {
+            $activeRunId = $meta['runId'];
+            $activeCursor = $cursor;
+        }
+    }
+
+    echo json_encode([
+        'success' => true,
+        'events' => $events,
+        'activeRunId' => $activeRunId,
+        'activeCursor' => $activeCursor,
     ]);
 }
 
@@ -530,6 +794,13 @@ function createAssistantRun(string $gameId): void
         throw new Exception('Prompt is too long (max 32768 bytes)', 400);
 
     ensureStateDirs();
+    [, $assistantSessionEntry] = resolveAssistantSession(
+        $gameId,
+        isset($payload['sessionId']) ? (string) $payload['sessionId'] : null,
+    );
+    $assistantSessionId = $assistantSessionEntry['id'];
+    $sessionOpencodeId = (string) ($assistantSessionEntry['opencodeSessionId'] ?? '');
+
     pruneRuns($gameId);
 
     if (activeRunForGame($gameId))
@@ -565,7 +836,7 @@ function createAssistantRun(string $gameId): void
         file_put_contents($dir . DIRECTORY_SEPARATOR . 'events.jsonl', '');
         file_put_contents($dir . DIRECTORY_SEPARATOR . 'stderr.log', '');
 
-        $sessionId = (string) (readSessionMap($gameId)['sessionId'] ?? '');
+        $sessionId = $sessionOpencodeId;
         $meta = [
             'runId' => $runId,
             'gameId' => $gameId,
@@ -573,6 +844,7 @@ function createAssistantRun(string $gameId): void
             'status' => 'running',
             'snapshot' => $snapshotMode,
             'webMode' => $webMode,
+            'assistantSessionId' => $assistantSessionId,
             'sessionId' => $sessionId !== '' ? $sessionId : null,
             'startedAt' => gmdate('c'),
             'pid' => 0,
@@ -668,42 +940,49 @@ function normalizeEvent(array $event): ?array
     return null; // step/reasoning/other events are noise for the panel
 }
 
+// Reads up to $maxBytes of complete JSONL lines from $offset, normalized.
+// Returns [events, nextCursor]; cursor stays at a line boundary.
+function readNormalizedEvents(string $eventsFile, int $offset = 0, int $maxBytes = 262144): array
+{
+    $events = [];
+    $nextCursor = $offset;
+    if (!file_exists($eventsFile))
+        return [$events, $nextCursor];
+    $size = filesize($eventsFile) ?: 0;
+    if ($offset > $size)
+        $offset = 0;
+    $fh = fopen($eventsFile, 'rb');
+    if (!$fh)
+        return [$events, $nextCursor];
+    fseek($fh, $offset);
+    $readBytes = 0;
+    while (!feof($fh)) {
+        $line = fgets($fh);
+        if ($line === false)
+            break;
+        if ($readBytes > 0 && $readBytes + strlen($line) > $maxBytes)
+            break; // deliver complete lines only; cursor stays at a line boundary
+        $readBytes += strlen($line);
+        $event = json_decode(trim($line), true);
+        if (is_array($event)) {
+            $normalized = normalizeEvent($event);
+            if ($normalized !== null)
+                $events[] = $normalized;
+        }
+    }
+    fclose($fh);
+    $nextCursor = $offset + $readBytes;
+    return [$events, $nextCursor];
+}
+
 function getAssistantRunEvents(string $gameId, string $runId): void
 {
     requireGameDir($gameId);
     [$meta, $dir] = loadRun($gameId, $runId);
     $meta = refreshRunMeta($meta, $dir);
 
-    $eventsFile = $dir . DIRECTORY_SEPARATOR . 'events.jsonl';
     $offset = max(0, (int) ($_GET['after'] ?? 0));
-    $events = [];
-    $nextCursor = $offset;
-    if (file_exists($eventsFile)) {
-        $size = filesize($eventsFile) ?: 0;
-        if ($offset > $size)
-            $offset = 0;
-        $fh = fopen($eventsFile, 'rb');
-        if ($fh) {
-            fseek($fh, $offset);
-            $readBytes = 0;
-            while (!feof($fh)) {
-                $line = fgets($fh);
-                if ($line === false)
-                    break;
-                if ($readBytes > 0 && $readBytes + strlen($line) > 262144)
-                    break; // deliver complete lines only; cursor stays at a line boundary
-                $readBytes += strlen($line);
-                $event = json_decode(trim($line), true);
-                if (is_array($event)) {
-                    $normalized = normalizeEvent($event);
-                    if ($normalized !== null)
-                        $events[] = $normalized;
-                }
-            }
-            fclose($fh);
-            $nextCursor = $offset + $readBytes;
-        }
-    }
+    [$events, $nextCursor] = readNormalizedEvents($dir . DIRECTORY_SEPARATOR . 'events.jsonl', $offset);
 
     echo json_encode([
         'success' => true,
