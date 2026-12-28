@@ -609,6 +609,58 @@ function validateGame(root) {
         }
     }
 
+    // Script lints (warnings): drag ghosts intercepting elementFromPoint,
+    // and CSS classes used by scripts but missing from game styles.
+    {
+        const stylesCorpusParts = [];
+        const stylesRel = descriptor.templates?.styles;
+        if (typeof stylesRel === 'string' && existsInside(stylesRel)) {
+            try { stylesCorpusParts.push(fs.readFileSync(path.join(root, stylesRel), 'utf8')); } catch { /* missing styles: classes below all warn */ }
+        }
+        for (const [name, file] of Object.entries(descriptor.templates ?? {})) {
+            if (name !== 'styles' && typeof file === 'string' && existsInside(file)) {
+                try { stylesCorpusParts.push(fs.readFileSync(path.join(root, file), 'utf8')); } catch { /* ignore */ }
+            }
+        }
+        const stylesCorpus = stylesCorpusParts.join('\n').replace(/\s+/g, '');
+        const engineClasses = new Set(['script-interactive', 'script-layer-root']);
+        for (const { file } of refs.filter((r) => r.from.startsWith('scripts.'))) {
+            if (!existsInside(file))
+                continue;
+            let scriptText = '';
+            try {
+                scriptText = fs.readFileSync(path.join(root, file), 'utf8');
+            } catch {
+                continue;
+            }
+            const normalizedScript = scriptText.replace(/\s+/g, '');
+            if (scriptText.includes('elementFromPoint')
+                && !normalizedScript.includes('pointer-events:none')
+                && !stylesCorpus.includes('pointer-events:none'))
+                warnings.push({ file, message: 'Script uses elementFromPoint without pointer-events:none for the drag ghost — the ghost itself becomes the hit target and dropping on a slot never registers; set pointer-events:none on the ghost element' });
+
+            const usedClasses = new Set();
+            const collectClasses = (text) => {
+                for (const token of text.split(/\s+/)) {
+                    if (/^[A-Za-z_-][A-Za-z0-9_-]*$/.test(token) && token.length >= 2)
+                        usedClasses.add(token);
+                }
+            };
+            for (const pattern of [
+                /\.className\s*=\s*['"`]([^'"`]+)['"`]/g,
+                /\bel\([^,]+,\s*['"`]([^'"`]+)['"`]/g,
+                /classList\.(?:add|toggle)\(\s*['"`]([^'"`]+)['"`]/g,
+            ]) {
+                for (const match of scriptText.matchAll(pattern))
+                    collectClasses(match[1]);
+            }
+            for (const token of usedClasses) {
+                if (!engineClasses.has(token) && !stylesCorpus.includes(`.${token}`))
+                    warnings.push({ file, message: `CSS class "${token}" used in script is not defined in the game's styles` });
+            }
+        }
+    }
+
     return { valid: errors.length === 0, errors, warnings, checked };
 }
 

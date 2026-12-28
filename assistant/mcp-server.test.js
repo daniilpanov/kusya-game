@@ -510,6 +510,34 @@ try {
         fs.rmSync(path.join(gameDir, 'sprites/bob'), { recursive: true, force: true });
         fs.unlinkSync(path.join(gameDir, 'misc/orphan.png'));
     }
+
+    // Script lints: elementFromPoint without ghost pointer-events, and
+    // CSS classes the script uses but the game styles do not define.
+    {
+        fs.mkdirSync(path.join(gameDir, 'scripts'), { recursive: true });
+        fs.writeFileSync(path.join(gameDir, 'scripts/probe.js'), [
+            'export function up(ctx) {}',
+            'export function run(ctx, yieldBack) {}',
+            'export function down(ctx) {}',
+            "const hit = document.elementFromPoint(0, 0);",
+            "const node = document.createElement('div');",
+            "node.className = 'probe-ghost probe-missing';",
+            "node.classList.add('probe-on');",
+            '',
+        ].join('\n'));
+        fs.writeFileSync(
+            path.join(gameDir, 'config/descriptor.toml'),
+            `${DESCRIPTOR}\n[scripts]\nprobe = "scripts/probe.js"\n`,
+        );
+        const linted = await rpc.tool('validate_game');
+        check('validate_game lints script ghosts and undefined classes', () => {
+            assert.ok(linted.body.warnings.some((w) => /elementFromPoint/.test(w.message)), JSON.stringify(linted.body.warnings));
+            assert.ok(linted.body.warnings.some((w) => /"probe-missing"/.test(w.message)), JSON.stringify(linted.body.warnings));
+            assert.ok(linted.body.warnings.some((w) => /"probe-on"/.test(w.message)), JSON.stringify(linted.body.warnings));
+        });
+        fs.rmSync(path.join(gameDir, 'scripts'), { recursive: true, force: true });
+        fs.writeFileSync(path.join(gameDir, 'config/descriptor.toml'), DESCRIPTOR);
+    }
 } finally {
     child.kill('SIGKILL');
 }
