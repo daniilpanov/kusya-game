@@ -24,16 +24,23 @@ export function validateScriptModule(mod, label = 'script') {
     return mod;
 }
 
-// Dynamic import of a game-relative URL. In the browser a bare relative
-// specifier must start with ./ to resolve against the page; in Node
-// (tests) a repo-relative path resolves against the repository root.
+// Dynamic import of a game-relative URL. In the browser relative
+// specifiers resolve against the importing module, so game paths are
+// absolutized against the page URL first; in Node (tests) a
+// repo-relative path resolves against the repository root.
+const ABSOLUTE_OR_SCHEME = /^(https?:|data:|blob:|file:|\/)/;
+const EXPLICITLY_RELATIVE = /^\.\.?(\/|$)/;
+
 const defaultImportFn = url => {
     if (typeof window === 'undefined'
-        && !/^(https?:|data:|blob:|file:|\/|\.\.?\/)/.test(url))
+        && !ABSOLUTE_OR_SCHEME.test(url) && !EXPLICITLY_RELATIVE.test(url))
         return import(new URL(`../../${url}`, import.meta.url).href);
 
-    const specifier = /^(https?:|data:|blob:|file:|\/|\.\.?\/)/.test(url) ? url : `./${url}`;
-    return import(specifier);
+    if (ABSOLUTE_OR_SCHEME.test(url) || EXPLICITLY_RELATIVE.test(url))
+        return import(url);
+
+    const base = typeof document !== 'undefined' ? document.baseURI : undefined;
+    return import(base ? new URL(url, base).href : url);
 };
 
 export class ScriptModuleLoader {
