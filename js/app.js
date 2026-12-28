@@ -1,5 +1,5 @@
 import { Utils } from '#/utils.js';
-import { hasProgress } from '#/lib/save/progress-save.js';
+import { hasProgress, clearProgress } from '#/lib/save/progress-save.js';
 
 export class NovelPlatformApp {
     lang = "RU";
@@ -60,6 +60,7 @@ export class NovelPlatformApp {
 
         gamesGrid.innerHTML = this.games.filter(game => game.langs.indexOf(this.lang) > -1).map(game => {
             this.mappedGames[game.resource] = game;
+            const hasSave = hasProgress(game.resource);
             return `
                 <div class="game-card" data-game-id="${game.resource}">
                     <div class="game-image">
@@ -71,10 +72,13 @@ export class NovelPlatformApp {
                         <h3>${Utils.escapeHtml(game[this.lang].name)}</h3>
                         <p class="game-description">${Utils.escapeHtml(game[this.lang].description || '')}</p>
                     </div>
-                    <button class="act-start-game btn btn-primary">
-                        <span class="btn-icon">🎮</span>
-                        ${hasProgress(game.resource) ? 'Продолжить' : 'Начать игру'}
-                    </button>
+                    <div class="game-actions">
+                        <button class="act-start-game btn btn-primary">
+                            <span class="btn-icon">🎮</span>
+                            ${hasSave ? 'Продолжить' : 'Начать игру'}
+                        </button>
+                        ${hasSave ? '<button class="act-restart-game btn btn-secondary">Начать заново</button>' : ''}
+                    </div>
                 </div>
             `;
         }).join('');
@@ -97,6 +101,17 @@ export class NovelPlatformApp {
                 playBtn.addEventListener('click', async e => {
                     if (e.target.closest('.game-card'))
                         await this.startGame(gameResource);
+                });
+            }
+
+            const [ restartBtn ] = card.getElementsByClassName('act-restart-game');
+            if (restartBtn && gameResource) {
+                restartBtn.addEventListener('click', async e => {
+                    e.stopPropagation();
+                    if (!confirm('Начать заново? Весь сохранённый прогресс будет потерян.'))
+                        return;
+                    clearProgress(gameResource);
+                    await this.startGame(gameResource);
                 });
             }
         });
