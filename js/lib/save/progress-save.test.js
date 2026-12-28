@@ -130,4 +130,39 @@ const baseState = () => ({
     assert.deepEqual(validateProgress({ ...baseState(), version: 2, gameResource: 'g' }, 'g').scripts, {});
 }
 
+{
+    // Resource spelling normalization: the API/index form
+    // '/resources/games/x' and the direct-link form 'resources/games/x'
+    // must share one checkpoint (they previously diverged, losing saves).
+    const storage = makeStorage();
+    assert.equal(saveProgress('/resources/games/game_a', baseState(), storage), true);
+    assert.equal(hasProgress('resources/games/game_a', storage), true);
+    assert.equal(hasProgress('/resources/games/game_a', storage), true);
+    assert.equal(loadProgress('resources/games/game_a', storage).gameResource, 'resources/games/game_a');
+    assert.equal(loadProgress('/resources/games/game_a', storage).gameResource, 'resources/games/game_a');
+
+    // clearing under either spelling removes the checkpoint
+    clearProgress('resources/games/game_a', storage);
+    assert.equal(hasProgress('/resources/games/game_a', storage), false);
+
+    // a legacy checkpoint under the un-normalized key migrates on load
+    const legacyKey = 'kusya-progress:v2:/resources/games/game_a';
+    storage.setItem(legacyKey, JSON.stringify({
+        ...baseState(), version: 2, gameResource: '/resources/games/game_a', savedAt: 123,
+    }));
+    const migrated = loadProgress('resources/games/game_a', storage);
+    assert.equal(migrated.sceneKey, '1');
+    assert.equal(migrated.gameResource, 'resources/games/game_a');
+    assert.equal(storage.getItem(legacyKey), null);
+    assert.ok(storage.getItem('kusya-progress:v2:resources/games/game_a'));
+
+    // clearing also removes a legacy-key checkpoint written directly
+    const storage2 = makeStorage();
+    storage2.setItem(legacyKey, JSON.stringify({
+        ...baseState(), version: 2, gameResource: '/resources/games/game_a', savedAt: 123,
+    }));
+    clearProgress('resources/games/game_a', storage2);
+    assert.equal(storage2.getItem(legacyKey), null);
+}
+
 console.log('All progress-save tests passed!');
