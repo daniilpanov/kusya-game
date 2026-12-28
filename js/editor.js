@@ -545,6 +545,7 @@ export class ScenesEditor {
     async loadGame(gameResource) {
         this.game = this.games.find(game => game.resource === gameResource) ?? null;
         this.editorContext = null;
+        this.descriptor = null;
         this.resetScene();
 
         if (!this.game) return;
@@ -553,12 +554,24 @@ export class ScenesEditor {
         this.manageGameButtons();
         this.assistant.bindGame(this.currentGameId());
 
-        const sceneKeys = Object.keys(this.descriptor.scenes ?? {}).sort();
+        this.rebuildSceneSelect();
+        this.stageView.render();
+    }
+
+    // Rebuilds the scene dropdown from the current descriptor. Clearing
+    // the scene (placeholder choice) must keep the game context: the
+    // dropdown stays populated and enabled, only the scene unloads.
+    rebuildSceneSelect() {
+        const sceneKeys = Object.keys(this.descriptor?.scenes ?? {}).sort();
         this.$sceneSelect.innerHTML = '';
+        if (!this.game) {
+            this.$sceneSelect.appendChild(new Option('Сначала выберите игру', ''));
+            this.$sceneSelect.disabled = true;
+            return;
+        }
         this.$sceneSelect.appendChild(new Option('Выберите сцену...', ''));
         for (const key of sceneKeys)
             this.$sceneSelect.appendChild(new Option(`Сцена "${key}"`, key));
-
         this.$sceneSelect.disabled = sceneKeys.length === 0;
     }
 
@@ -582,8 +595,7 @@ export class ScenesEditor {
         this.$stageWrap.classList.remove('graph-open');
         this.$stageGraphToggleBtn.classList.remove('active');
         this.panelFlowView.hide();
-        this.$sceneSelect.innerHTML = '<option value="">Сначала выберите игру</option>';
-        this.$sceneSelect.disabled = true;
+        this.rebuildSceneSelect();
         this.$exportBtn.disabled = true;
         this.$saveBtn.disabled = true;
         this.manageGameButtons();
