@@ -101,6 +101,11 @@ echo "Running js/resource-manager.test.js..."
 node js/resource-manager.test.js
 echo -e "${GREEN}✓ resource-manager tests passed!${NC}"
 
+echo -e "${YELLOW}Running assistant MCP tests...${NC}"
+echo "Running assistant/mcp-server.test.js..."
+node assistant/mcp-server.test.js
+echo -e "${GREEN}✓ Assistant MCP tests passed!${NC}"
+
 echo -e "${YELLOW}Running mobile layout tests...${NC}"
 echo "Running js/tests/mobile-layout.test.js..."
 node js/tests/mobile-layout.test.js
