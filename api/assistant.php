@@ -992,9 +992,8 @@ function assistantModeInstruction(string $mode): string
     };
 }
 
-// Attach flow: upload a .txt source (stored as misc/source.txt). The
-// .docx branch (images extracted to misc/imported/ + source.md with
-// [IMAGE n] placeholders + manifest) lands in a follow-up commit.
+// Attach flow: upload a .txt source (stored as misc/source.txt) or a
+// .docx (extracted to misc/source.md + misc/imported/ + manifest).
 function importAssistantSource(string $gameId): void
 {
     $gameDirAbs = requireGameDir($gameId);
@@ -1030,10 +1029,134 @@ function importAssistantSource(string $gameId): void
         return;
     }
 
-    if ($ext === 'docx')
-        throw new Exception('Docx import is not available yet', 501);
+    if ($ext === 'docx') {
+        importAssistantDocx($gameDirAbs, $miscDir, $tmp, $maxBytes);
+        return;
+    }
 
     throw new Exception('Only .txt and .docx files are supported', 400);
+}
+
+// DOCX import: unzip word/document.xml + rels, extract embedded media
+// to misc/imported/, and build misc/source.md (paragraph text in order,
+// [IMAGE n: path] placeholders after the paragraph embedding each image)
+// plus misc/import-manifest.json mapping placeholders to files/context.
+function importAssistantDocx(string $gameDirAbs, string $miscDir, string $tmp, int $maxBytes): void
+{
+    if (!class_exists('ZipArchive'))
+        throw new Exception('ZipArchive is not available on the server', 500);
+
+    $zip = new ZipArchive();
+    if ($zip->open($tmp) !== true)
+        throw new Exception('Invalid docx file (not a zip archive)', 400);
+    $documentXml = $zip->getFromName('word/document.xml');
+    $relsXml = $zip->getFromName('word/_rels/document.xml.rels');
+    if ($documentXml === false || $relsXml === false) {
+        $zip->close();
+        throw new Exception('Invalid docx: missing document.xml or rels', 400);
+    }
+
+    $relMap = [];
+    $relsDoc = new DOMDocument();
+    if (@$relsDoc->loadXML($relsXml)) {
+        foreach ($relsDoc->getElementsByTagNameNS('http://schemas.openxmlformats.org/package/2006/relationships', 'Relationship') as $rel) {
+            $id = $rel->getAttribute('Id');
+            $target = $rel->getAttribute('Target');
+            if ($id !== '' && $target !== '')
+                $relMap[$id] = $target;
+        }
+    }
+
+    $doc = new DOMDocument();
+    if (!@$doc->loadXML($documentXml)) {
+        $zip->close();
+        throw new Exception('Invalid docx: unparseable document.xml', 400);
+    }
+
+    $importedDir = $miscDir . DIRECTORY_SEPARATOR . 'imported';
+    if (!is_dir($importedDir) && !mkdir($importedDir, 0777, true) && !is_dir($importedDir))
+        throw new Exception('Failed to create import directory', 500);
+
+    $wNs = 'http://schemas.openxmlformats.org/wordprocessingml/2006/main';
+    $lines = [];
+    $manifest = [];
+    $images = [];
+    $extracted = [];
+    $totalSize = 0;
+    $index = 0;
+    foreach ($doc->getElementsByTagNameNS($wNs, 'p') as $paragraph) {
+        $text = '';
+        foreach ($paragraph->getElementsByTagNameNS($wNs, 't') as $t)
+            $text .= $t->textContent;
+        $text = trim($text);
+
+        $embeds = [];
+        foreach ($paragraph->getElementsByTagNameNS('http://schemas.openxmlformats.org/drawingml/2006/main', 'blip') as $blip) {
+            $rid = $blip->getAttributeNS('http://schemas.openxmlformats.org/officeDocument/2006/relationships', 'embed');
+            if ($rid !== '')
+                $embeds[] = $rid;
+        }
+
+        if ($text !== '')
+            $lines[] = $text;
+
+        foreach ($embeds as $rid) {
+            $index++;
+            $target = $relMap[$rid] ?? null;
+            if ($target === null) {
+                $lines[] = "[IMAGE $index: missing media for rel $rid]";
+                continue;
+            }
+            $entry = str_starts_with($target, '/') ? ltrim($target, '/') : 'word/' . $target;
+            if (!array_key_exists($entry, $extracted)) {
+                $bytes = $zip->getFromName($entry);
+                if ($bytes === false) {
+                    $extracted[$entry] = null;
+                } else {
+                    $totalSize += strlen($bytes);
+                    if ($totalSize > $maxBytes) {
+                        $zip->close();
+                        throw new Exception('Extracted docx images are too large', 413);
+                    }
+                    $safeName = preg_replace('/[^A-Za-z0-9._-]+/', '-', basename($entry)) ?: 'image';
+                    $destRel = 'misc/imported/' . sprintf('img%03d-', $index) . $safeName;
+                    if (file_put_contents($gameDirAbs . DIRECTORY_SEPARATOR . $destRel, $bytes) === false)
+                        throw new Exception('Failed to save imported image', 500);
+                    $extracted[$entry] = $destRel;
+                    $images[] = $destRel;
+                }
+            }
+            $destRel = $extracted[$entry];
+            if ($destRel !== null) {
+                $lines[] = "[IMAGE $index: $destRel]";
+                $manifest[] = [
+                    'index' => $index,
+                    'path' => $destRel,
+                    'sourceEntry' => $entry,
+                    'paragraph' => mb_substr($text, 0, 120),
+                ];
+            } else {
+                $lines[] = "[IMAGE $index: unreadable $entry]";
+            }
+        }
+    }
+    $zip->close();
+
+    $sourceTarget = $miscDir . DIRECTORY_SEPARATOR . 'source.md';
+    $tmpTarget = $sourceTarget . '.tmp';
+    if (file_put_contents($tmpTarget, implode("\n\n", $lines) . "\n") === false || !rename($tmpTarget, $sourceTarget)) {
+        @unlink($tmpTarget);
+        throw new Exception('Failed to save imported text', 500);
+    }
+    atomicWriteJson($miscDir . DIRECTORY_SEPARATOR . 'import-manifest.json', $manifest);
+
+    echo json_encode([
+        'success' => true,
+        'kind' => 'docx',
+        'sourcePath' => 'misc/source.md',
+        'manifestPath' => 'misc/import-manifest.json',
+        'images' => $images,
+    ]);
 }
 
 function createAssistantRun(string $gameId): void
