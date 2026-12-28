@@ -85,6 +85,49 @@ function descriptorLoad(string $path): array
     return descriptorParse($text);
 }
 
+function descriptorRemoveSection(array &$sections, array $path): bool
+{
+    foreach ($sections as $i => $section) {
+        if ($section['path'] === $path) {
+            array_splice($sections, $i, 1);
+            return true;
+        }
+    }
+    return false;
+}
+
+function descriptorRemoveKey(array &$sections, array $path, string $key): bool
+{
+    $index = descriptorSectionIndex($sections, $path);
+    if ($index === null || !array_key_exists($key, $sections[$index]['kv']))
+        return false;
+    unset($sections[$index]['kv'][$key]);
+    return true;
+}
+
+// Renames every section whose path starts with $oldPrefix (the section
+// itself plus children such as [persons.<id>.sprites]).
+function descriptorRenameSectionPrefix(array &$sections, array $oldPrefix, array $newPrefix): bool
+{
+    $changed = false;
+    foreach ($sections as &$section) {
+        $path = $section['path'];
+        if (count($path) >= count($oldPrefix)
+            && array_slice($path, 0, count($oldPrefix)) === $oldPrefix) {
+            $section['path'] = array_merge($newPrefix, array_slice($path, count($oldPrefix)));
+            $changed = true;
+        }
+    }
+    unset($section);
+    return $changed;
+}
+
+function descriptorBackup(string $path): void
+{
+    if (is_file($path))
+        @copy($path, $path . '.bak');
+}
+
 function descriptorSave(string $path, array $sections): void
 {
     $tmpPath = $path . '.tmp';
