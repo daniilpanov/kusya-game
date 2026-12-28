@@ -57,6 +57,7 @@ export class ScenesEditor {
         this.$stageInspector = document.getElementById('stageInspector');
         this.$stageTimeline = document.getElementById('stageTimeline');
         this.$stageGraphToggleBtn = document.getElementById('stageGraphToggleBtn');
+        this.$stageAddActionBtn = document.getElementById('stageAddActionBtn');
         this.$stageGraphPanel = document.getElementById('stageGraphPanel');
         this.$stageGraphCloseBtn = document.getElementById('stageGraphCloseBtn');
         this.$panelFlowCanvas = document.getElementById('panelFlowCanvas');
@@ -232,6 +233,14 @@ export class ScenesEditor {
     // the rest need a selected game (descriptor loaded for uploads).
     manageGameButtons() {
         const hasGame = !!this.game;
+        // No game chosen: the whole stage block stays hidden. A game
+        // without a scene shows palettes, but scene-editing actions
+        // (+ Действие, Граф) need a loaded scene.
+        this.$stageWrap?.classList.toggle('hidden', !hasGame);
+        const hasScene = !!this.sceneKey;
+        if (this.$stageAddActionBtn)
+            this.$stageAddActionBtn.disabled = !hasScene;
+        this.$stageGraphToggleBtn.disabled = !hasScene;
         this.$editInfoBtn.disabled = !hasGame;
         this.$duplicateGameBtn.disabled = !hasGame;
         this.$archiveGameBtn.disabled = !hasGame;
