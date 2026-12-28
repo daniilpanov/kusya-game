@@ -230,6 +230,9 @@ exporting **exactly** `up(ctx)`, `down(ctx)`, `run(ctx, yieldBack)`
 `yieldBack()` or its `run` promise settles) → `down` exactly once.
 From a scene: `runScript(maze_escape)` — blocking; while it runs, clicks
 go to the script, not the scene. Nested scripts are rejected.
+Overlays (dialog/choices/title) are cleared at every group boundary, so a
+script group starts with empty overlays — the previous group's lead-in
+phrase does not linger over the mini-game; render any needed text yourself.
 
 Skeleton:
 
