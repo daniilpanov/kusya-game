@@ -154,6 +154,10 @@ export class ScenesEditor {
         this.$sceneSelect.addEventListener('change', () => this.loadScene(this.$sceneSelect.value).catch(e => this.setStatus(e.message, 'error')));
         this.$exportBtn.addEventListener('click', event => {
             event.stopPropagation();
+            // Without a chosen scene only the .act item is unavailable;
+            // templates and whole-game archives need just the game.
+            this.$downloadMenu.querySelector('[data-download="scene"]')
+                ?.toggleAttribute('disabled', !this.sceneKey);
             this.$downloadMenu.classList.toggle('hidden');
         });
         document.addEventListener('click', event => {
@@ -232,6 +236,7 @@ export class ScenesEditor {
         this.$duplicateGameBtn.disabled = !hasGame;
         this.$archiveGameBtn.disabled = !hasGame;
         this.$deleteGameBtn.disabled = !hasGame;
+        this.$exportBtn.disabled = !hasGame;
         this.$assistantToggleBtn.disabled = !hasGame;
         const canUpload = hasGame && !!this.descriptor;
         this.$uploadBgBtn.disabled = !canUpload;
@@ -596,7 +601,7 @@ export class ScenesEditor {
         this.$stageGraphToggleBtn.classList.remove('active');
         this.panelFlowView.hide();
         this.rebuildSceneSelect();
-        this.$exportBtn.disabled = true;
+        this.$exportBtn.disabled = !this.game;
         this.$saveBtn.disabled = true;
         this.manageGameButtons();
         this.stageView.render();
@@ -1163,6 +1168,8 @@ export class ScenesEditor {
         try {
             switch (kind) {
                 case 'scene':
+                    if (!this.sceneKey)
+                        return this.setStatus('Сначала выберите сцену', 'error');
                     this.exportScene();
                     break;
                 case 'templates':
