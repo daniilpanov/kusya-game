@@ -223,9 +223,22 @@ export class Game {
         return this._loadScene(key);
     }
 
+    // A new scene starts from a clean stage (mirrors the editor's
+    // per-scene stage-state): hide everyone and forget sprite/anchor,
+    // so characters from the previous scene cannot leak into it.
+    _resetStagePersons() {
+        for (const person of Object.values(this.persons ?? {})) {
+            person.hide();
+            person.currentSprite = undefined;
+            person.x = 0.5;
+            person.y = 0.5;
+        }
+    }
+
     async _loadScene(key) {
         // Replacing the scene ends any running embedded script.
         this.scriptRunner?.teardown();
+        this._resetStagePersons();
 
         const scenePath = this.sceneDescriptors[key];
 

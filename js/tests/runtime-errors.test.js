@@ -525,4 +525,28 @@ const makeController = (content, actionsHandler, onActionError = undefined) =>
     }
 }
 
+// --- Scene switch resets stage persons (no carry-over between scenes) ---
+
+{
+    const makePerson = (sprite) => ({
+        currentSprite: sprite,
+        x: 0.2,
+        y: 0.8,
+        hiddenSprite: null,
+        hide() { this.hiddenSprite = this.currentSprite; },
+    });
+    const vi = makePerson('smile');
+    const bob = makePerson('default');
+    Game.prototype._resetStagePersons.call({ persons: { vi, bob } });
+    assert.equal(vi.hiddenSprite, 'smile');
+    assert.equal(bob.hiddenSprite, 'default');
+    assert.equal(vi.currentSprite, undefined);
+    assert.equal(bob.currentSprite, undefined);
+    assert.equal(vi.x, 0.5);
+    assert.equal(vi.y, 0.5);
+
+    // Missing persons map is tolerated (early init / stubs).
+    Game.prototype._resetStagePersons.call({});
+}
+
 console.log('All runtime error tests passed!');
