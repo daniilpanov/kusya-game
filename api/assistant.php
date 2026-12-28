@@ -488,6 +488,20 @@ function refreshRunMeta(array $meta, string $dir): array
         writeRunMeta($dir, $meta);
     }
 
+    // Validation *errors* (not warnings) auto-spawn a follow-up fix run
+    // in the same chat session, capped by ASSISTANT_AUTO_FIX_ATTEMPTS.
+    if (($meta['status'] ?? '') === 'done' && isset($meta['validation'])) {
+        try {
+            $followUpId = maybeSpawnAutoFix($meta, $dir);
+            if ($followUpId !== null && empty($meta['followUpRunId'])) {
+                $meta['followUpRunId'] = $followUpId;
+                writeRunMeta($dir, $meta);
+            }
+        } catch (Exception $e) {
+            error_log('[assistant] auto-fix spawn failed: ' . $e->getMessage());
+        }
+    }
+
     return $meta;
 }
 
@@ -782,6 +796,184 @@ function getAssistantSessionHistory(string $gameId, string $sessionId): void
     ]);
 }
 
+// Builds config, snapshots (unless skipped), writes prompt/meta and
+// launches the ephemeral run. Shared by user runs and auto-fix
+// follow-ups (which skip their own snapshot and roll back via origin).
+function spawnAssistantRun(
+    string $gameId,
+    string $gameDirAbs,
+    string $text,
+    bool $webMode,
+    string $assistantSessionId,
+    string $sessionOpencodeId,
+    array $extraMeta = [],
+    bool $skipSnapshot = false,
+): array {
+    $runId = gmdate('YmdHis') . '-' . bin2hex(random_bytes(3));
+    $dir = runDir($runId);
+    if (!mkdir($dir, 0777, true) && !is_dir($dir))
+        throw new Exception('Failed to create run directory', 500);
+
+    try {
+        $configDir = buildRunConfig($dir, $gameDirAbs, $webMode);
+        assistantPreflight($configDir);
+
+        // Pre-run snapshot of the whole game for rollback (size-capped).
+        $snapshotMode = 'none';
+        $capBytes = assistantEnvInt('ASSISTANT_SNAPSHOT_MAX_MB', 200) * 1024 * 1024;
+        if (!$skipSnapshot && treeSize($gameDirAbs) <= $capBytes) {
+            copyTreeAll($gameDirAbs, $dir . DIRECTORY_SEPARATOR . 'snapshot');
+            $snapshotMode = 'full';
+        }
+
+        file_put_contents($dir . DIRECTORY_SEPARATOR . 'prompt.txt', $text);
+        file_put_contents($dir . DIRECTORY_SEPARATOR . 'events.jsonl', '');
+        file_put_contents($dir . DIRECTORY_SEPARATOR . 'stderr.log', '');
+
+        $sessionId = $sessionOpencodeId;
+        $meta = [
+            'runId' => $runId,
+            'gameId' => $gameId,
+            'gameDir' => $gameDirAbs,
+            'status' => 'running',
+            'snapshot' => $snapshotMode,
+            'webMode' => $webMode,
+            'assistantSessionId' => $assistantSessionId,
+            'sessionId' => $sessionId !== '' ? $sessionId : null,
+            'startedAt' => gmdate('c'),
+            'pid' => 0,
+            'pgid' => 0,
+            'autoFixAttempt' => (int) ($extraMeta['autoFixAttempt'] ?? 0),
+            'originRunId' => $extraMeta['originRunId'] ?? null,
+            'rollbackRunId' => $extraMeta['rollbackRunId'] ?? null,
+        ];
+        writeRunMeta($dir, $meta);
+
+        $launcherArgs = [
+            repoRoot() . '/assistant/run-launcher.sh',
+            assistantStateDir() . '/games/' . $gameId . '.lock',
+            (string) assistantEnvInt('ASSISTANT_TIMEOUT', 900),
+            $dir . '/prompt.txt',
+            $configDir,
+            $dir . '/events.jsonl',
+            $dir . '/stderr.log',
+            $sessionId,
+            assistantModel(),
+            $gameDirAbs,
+        ];
+        $cmd = 'setsid nohup bash ' . implode(' ', array_map('escapeshellarg', $launcherArgs))
+            . ' >' . escapeshellarg($dir . '/launcher.log') . ' 2>&1 & echo $!';
+        $pid = (int) trim((string) shell_exec($cmd));
+        if ($pid <= 0)
+            throw new Exception('Failed to start the assistant process', 500);
+
+        $meta['pid'] = $pid;
+        $meta['pgid'] = $pid;
+        writeRunMeta($dir, $meta);
+        return $meta;
+    } catch (Exception $e) {
+        removeTree($dir);
+        throw $e;
+    }
+}
+
+function buildAutoFixPrompt(array $validation): string
+{
+    $lines = [
+        'Автопроверка после твоего предыдущего запуска нашла ошибки. Исправь только перечисленное ниже, остальные файлы без необходимости не трогай. В конце вызови validate_game и добейся отсутствия ошибок.',
+        '',
+        'Ошибки:',
+    ];
+    $errors = is_array($validation['errors'] ?? null) ? $validation['errors'] : [];
+    foreach (array_slice($errors, 0, 30) as $error) {
+        $loc = ($error['file'] ?? '') . (isset($error['line']) && $error['line'] !== null ? ':' . $error['line'] : '');
+        $lines[] = '- ' . ($loc !== '' ? $loc . ': ' : '') . ($error['message'] ?? 'error');
+    }
+    if (count($errors) > 30)
+        $lines[] = '- …и ещё ' . (count($errors) - 30);
+    $warnings = is_array($validation['warnings'] ?? null) ? $validation['warnings'] : [];
+    if ($warnings !== []) {
+        $lines[] = '';
+        $lines[] = 'Предупреждения (не блокируют, исправь заодно, если легко):';
+        foreach (array_slice($warnings, 0, 10) as $warning) {
+            $loc = ($warning['file'] ?? '');
+            $lines[] = '- ' . ($loc !== '' ? $loc . ': ' : '') . ($warning['message'] ?? 'warning');
+        }
+    }
+    return implode("\n", $lines);
+}
+
+// After a finished run with validation *errors* (warnings alone do not
+// trigger this), spawn a follow-up run in the same chat session asking
+// the agent to fix them. Capped by ASSISTANT_AUTO_FIX_ATTEMPTS and the
+// global concurrency cap; guarded by a per-run lock against double
+// spawns from concurrent polls.
+function maybeSpawnAutoFix(array $meta, string $dir): ?string
+{
+    if (($meta['status'] ?? '') !== 'done' || !isset($meta['validation']) || !is_array($meta['validation']))
+        return null;
+    $errors = $meta['validation']['errors'] ?? [];
+    if (!is_array($errors) || $errors === [])
+        return null;
+    if (!empty($meta['stopRequestedAt']) || !empty($meta['followUpRunId']))
+        return null;
+    $attempt = (int) ($meta['autoFixAttempt'] ?? 0);
+    if ($attempt >= max(0, assistantEnvInt('ASSISTANT_AUTO_FIX_ATTEMPTS', 2)))
+        return null;
+
+    $running = 0;
+    foreach (glob(assistantStateDir() . '/runs/*/meta.json') ?: [] as $metaPath) {
+        $other = json_decode(file_get_contents($metaPath), true);
+        if (is_array($other) && (($other['status'] ?? '') === 'running') && pidAlive((int) ($other['pgid'] ?? 0)))
+            $running++;
+    }
+    if ($running >= max(1, assistantEnvInt('ASSISTANT_MAX_CONCURRENT', 2)))
+        return null;
+
+    $lockFh = @fopen($dir . DIRECTORY_SEPARATOR . 'autofix.lock', 'c+');
+    if (!$lockFh)
+        return null;
+    if (!flock($lockFh, LOCK_EX | LOCK_NB)) {
+        fclose($lockFh);
+        return null;
+    }
+    try {
+        $current = readRunMeta($dir) ?? $meta;
+        if (!empty($current['followUpRunId']))
+            return $current['followUpRunId'];
+        if (!empty($current['stopRequestedAt']))
+            return null;
+
+        $originRunId = $current['originRunId'] ?? $current['runId'];
+        $sessionOpencodeId = (string) ($current['sessionId'] ?? '');
+        if ($sessionOpencodeId === '' && !empty($current['assistantSessionId'])) {
+            [, $entry] = resolveAssistantSession($current['gameId'], $current['assistantSessionId']);
+            $sessionOpencodeId = (string) ($entry['opencodeSessionId'] ?? '');
+        }
+
+        $follow = spawnAssistantRun(
+            $current['gameId'],
+            $current['gameDir'],
+            buildAutoFixPrompt($current['validation']),
+            (bool) ($current['webMode'] ?? false),
+            (string) ($current['assistantSessionId'] ?? ''),
+            $sessionOpencodeId,
+            [
+                'originRunId' => $originRunId,
+                'rollbackRunId' => $originRunId,
+                'autoFixAttempt' => $attempt + 1,
+            ],
+            true,
+        );
+        $current['followUpRunId'] = $follow['runId'];
+        writeRunMeta($dir, $current);
+        return $follow['runId'];
+    } finally {
+        flock($lockFh, LOCK_UN);
+        fclose($lockFh);
+    }
+}
+
 function createAssistantRun(string $gameId): void
 {
     $gameDirAbs = requireGameDir($gameId);
@@ -815,68 +1007,8 @@ function createAssistantRun(string $gameId): void
     if ($activeTotal >= max(1, assistantEnvInt('ASSISTANT_MAX_CONCURRENT', 2)))
         throw new Exception('Assistant is busy (concurrent run limit reached)', 409);
 
-    $runId = gmdate('YmdHis') . '-' . bin2hex(random_bytes(3));
-    $dir = runDir($runId);
-    if (!mkdir($dir, 0777, true) && !is_dir($dir))
-        throw new Exception('Failed to create run directory', 500);
-
-    try {
-        $configDir = buildRunConfig($dir, $gameDirAbs, $webMode);
-        assistantPreflight($configDir);
-
-        // Pre-run snapshot of the whole game for rollback (size-capped).
-        $snapshotMode = 'none';
-        $capBytes = assistantEnvInt('ASSISTANT_SNAPSHOT_MAX_MB', 200) * 1024 * 1024;
-        if (treeSize($gameDirAbs) <= $capBytes) {
-            copyTreeAll($gameDirAbs, $dir . DIRECTORY_SEPARATOR . 'snapshot');
-            $snapshotMode = 'full';
-        }
-
-        file_put_contents($dir . DIRECTORY_SEPARATOR . 'prompt.txt', $text);
-        file_put_contents($dir . DIRECTORY_SEPARATOR . 'events.jsonl', '');
-        file_put_contents($dir . DIRECTORY_SEPARATOR . 'stderr.log', '');
-
-        $sessionId = $sessionOpencodeId;
-        $meta = [
-            'runId' => $runId,
-            'gameId' => $gameId,
-            'gameDir' => $gameDirAbs,
-            'status' => 'running',
-            'snapshot' => $snapshotMode,
-            'webMode' => $webMode,
-            'assistantSessionId' => $assistantSessionId,
-            'sessionId' => $sessionId !== '' ? $sessionId : null,
-            'startedAt' => gmdate('c'),
-            'pid' => 0,
-            'pgid' => 0,
-        ];
-        writeRunMeta($dir, $meta);
-
-        $launcherArgs = [
-            repoRoot() . '/assistant/run-launcher.sh',
-            assistantStateDir() . '/games/' . $gameId . '.lock',
-            (string) assistantEnvInt('ASSISTANT_TIMEOUT', 900),
-            $dir . '/prompt.txt',
-            $configDir,
-            $dir . '/events.jsonl',
-            $dir . '/stderr.log',
-            $sessionId,
-            assistantModel(),
-            $gameDirAbs,
-        ];
-        $cmd = 'setsid nohup bash ' . implode(' ', array_map('escapeshellarg', $launcherArgs))
-            . ' >' . escapeshellarg($dir . '/launcher.log') . ' 2>&1 & echo $!';
-        $pid = (int) trim((string) shell_exec($cmd));
-        if ($pid <= 0)
-            throw new Exception('Failed to start the assistant process', 500);
-
-        $meta['pid'] = $pid;
-        $meta['pgid'] = $pid;
-        writeRunMeta($dir, $meta);
-    } catch (Exception $e) {
-        removeTree($dir);
-        throw $e;
-    }
+    $meta = spawnAssistantRun($gameId, $gameDirAbs, $text, $webMode, $assistantSessionId, $sessionOpencodeId);
+    $runId = $meta['runId'];
 
     echo json_encode([
         'success' => true,
@@ -892,6 +1024,9 @@ function publicRun(array $meta): array
         'status' => $meta['status'] ?? null,
         'snapshot' => $meta['snapshot'] ?? null,
         'webMode' => (bool) ($meta['webMode'] ?? false),
+        'followUpRunId' => $meta['followUpRunId'] ?? null,
+        'autoFixAttempt' => (int) ($meta['autoFixAttempt'] ?? 0),
+        'originRunId' => $meta['originRunId'] ?? null,
         'startedAt' => $meta['startedAt'] ?? null,
         'endedAt' => $meta['endedAt'] ?? null,
         'exitCode' => $meta['exitCode'] ?? null,
@@ -992,6 +1127,7 @@ function getAssistantRunEvents(string $gameId, string $runId): void
         'status' => $meta['status'] ?? null,
         'validation' => $meta['validation'] ?? null,
         'errorNote' => $meta['errorNote'] ?? null,
+        'nextRunId' => $meta['followUpRunId'] ?? null,
     ]);
 }
 
@@ -1018,6 +1154,12 @@ function rollbackAssistantRun(string $gameId, string $runId): void
     $meta = refreshRunMeta($meta, $dir);
     if (($meta['status'] ?? '') === 'running')
         throw new Exception('Wait until the run finishes before rolling back', 409);
+    // Auto-fix follow-ups share the chain origin's snapshot.
+    $rollbackRunId = $meta['rollbackRunId'] ?? $meta['originRunId'] ?? $runId;
+    if ($rollbackRunId !== $runId) {
+        [$meta, $dir] = loadRun($gameId, $rollbackRunId);
+        $meta = refreshRunMeta($meta, $dir);
+    }
     $snapshotDir = $dir . DIRECTORY_SEPARATOR . 'snapshot';
     if (($meta['snapshot'] ?? '') !== 'full' || !is_dir($snapshotDir))
         throw new Exception('No snapshot available for this run', 400);
