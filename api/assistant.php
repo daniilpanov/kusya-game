@@ -63,6 +63,9 @@ try {
         } else {
             throw new Exception('Not found', 404);
         }
+    } elseif ($rest === ['import']) {
+        requireMethod('POST');
+        importAssistantSource($gameId);
     } elseif ($rest === ['runs']) {
         requireMethod('POST');
         createAssistantRun($gameId);
@@ -844,6 +847,7 @@ function spawnAssistantRun(
             'pid' => 0,
             'pgid' => 0,
             'autoFixAttempt' => (int) ($extraMeta['autoFixAttempt'] ?? 0),
+            'mode' => $extraMeta['mode'] ?? 'general',
             'originRunId' => $extraMeta['originRunId'] ?? null,
             'rollbackRunId' => $extraMeta['rollbackRunId'] ?? null,
         ];
@@ -962,6 +966,7 @@ function maybeSpawnAutoFix(array $meta, string $dir): ?string
                 'originRunId' => $originRunId,
                 'rollbackRunId' => $originRunId,
                 'autoFixAttempt' => $attempt + 1,
+                'mode' => $current['mode'] ?? 'general',
             ],
             true,
         );
@@ -974,12 +979,74 @@ function maybeSpawnAutoFix(array $meta, string $dir): ?string
     }
 }
 
+// Point-mode instructions (panel buttons) prepended to the user text
+// per run. 'import' is set by the file-attach flow, not a button.
+function assistantModeInstruction(string $mode): string
+{
+    return match ($mode) {
+        'minigame' => '[Режим: мини-игра] Сделай упор на встроенной мини-игре: ES-модуль в scripts/<id>.js по контракту up/down/run (UI в ctx.root, интерактиву — класс script-interactive, завершение через yieldBack), регистрация в [scripts], вызов runScript(<id>) отдельной группой после реплики-подводки. Ghost перетаскивания — pointer-events:none, клиентские координаты переводи в координаты сцены через rect слоя. Остальной сюжет — только подводка к мини-игре.',
+        'templates' => '[Режим: шаблоны] Сделай упор на шаблоны оформления: сначала прочитай существующие файлы шаблонов и styles.css игры и правь их. Соблюдай обязательные слоты, узкую ширину ~360px (overflow-wrap/hyphens, min-width:0 у текстовых flex/grid-детей, без nowrap на тексте и без голых фиксированных min-width, safe-area отступы у краёв экрана). Сцены не меняй без необходимости.',
+        'story' => '[Режим: сюжет] Сделай упор на историю и структуру сцен: группы — один читаемый бит, переходы отдельными группами, ветвления через выборы и if(...): метка со слияниями goto, согласованность переменных/статов, финал с end() отдельной группой. Шаблоны и скрипты не трогай без необходимости.',
+        'import' => '[Режим: реализация игры из импортированного текста] Работай с файлом источника (misc/source.txt или misc/source.md) и манифестом картинок (misc/import-manifest.json), если он есть: прочитай источник целиком, сравни импортированные картинки с уже существующими ассетами игры (имена и контекст в манифесте): где картинка та же — используй существующий файл, где новая — зарегистрируй импортированную в bg/ или sprites/<person>/<emotion>.png через descriptor. Построй сцены по структуре текста, сохранив его смысл и порядок картинок (плейсхолдеры [IMAGE n] в source.md — места вставки). В финале перечисли переиспользованные и новые картинки.',
+        default => '',
+    };
+}
+
+// Attach flow: upload a .txt source (stored as misc/source.txt). The
+// .docx branch (images extracted to misc/imported/ + source.md with
+// [IMAGE n] placeholders + manifest) lands in a follow-up commit.
+function importAssistantSource(string $gameId): void
+{
+    $gameDirAbs = requireGameDir($gameId);
+    if (empty($_FILES['file']) || !is_array($_FILES['file']) || ($_FILES['file']['error'] ?? UPLOAD_ERR_NO_FILE) !== UPLOAD_ERR_OK)
+        throw new Exception('File upload failed', 400);
+
+    $maxBytes = assistantEnvInt('ASSISTANT_IMPORT_MAX_MB', 20) * 1024 * 1024;
+    if ((int) ($_FILES['file']['size'] ?? 0) > $maxBytes)
+        throw new Exception('Import file is too large', 413);
+
+    $ext = strtolower(pathinfo((string) ($_FILES['file']['name'] ?? ''), PATHINFO_EXTENSION));
+    $tmp = (string) ($_FILES['file']['tmp_name'] ?? '');
+    $miscDir = $gameDirAbs . DIRECTORY_SEPARATOR . 'misc';
+    if (!is_dir($miscDir) && !mkdir($miscDir, 0777, true) && !is_dir($miscDir))
+        throw new Exception('Failed to create misc directory', 500);
+
+    if ($ext === 'txt') {
+        $content = file_get_contents($tmp);
+        if ($content === false || !mb_check_encoding($content, 'UTF-8'))
+            throw new Exception('Text file must be UTF-8', 400);
+        $target = $miscDir . DIRECTORY_SEPARATOR . 'source.txt';
+        $tmpTarget = $target . '.tmp';
+        if (file_put_contents($tmpTarget, $content) === false || !rename($tmpTarget, $target)) {
+            @unlink($tmpTarget);
+            throw new Exception('Failed to save imported text', 500);
+        }
+        echo json_encode([
+            'success' => true,
+            'kind' => 'txt',
+            'sourcePath' => 'misc/source.txt',
+            'images' => [],
+        ]);
+        return;
+    }
+
+    if ($ext === 'docx')
+        throw new Exception('Docx import is not available yet', 501);
+
+    throw new Exception('Only .txt and .docx files are supported', 400);
+}
+
 function createAssistantRun(string $gameId): void
 {
     $gameDirAbs = requireGameDir($gameId);
     $payload = readJsonBody();
     $text = trim((string) ($payload['text'] ?? ''));
     $webMode = !empty($payload['web']);
+    $mode = (string) ($payload['mode'] ?? 'general');
+    if (!in_array($mode, ['general', 'minigame', 'templates', 'story', 'import'], true))
+        $mode = 'general';
+    $modeInstruction = assistantModeInstruction($mode);
+    $runText = $modeInstruction !== '' ? $modeInstruction . "\n\n" . $text : $text;
     if ($text === '')
         throw new Exception('Prompt text must not be empty', 400);
     if (strlen($text) > 32768)
@@ -1007,7 +1074,7 @@ function createAssistantRun(string $gameId): void
     if ($activeTotal >= max(1, assistantEnvInt('ASSISTANT_MAX_CONCURRENT', 2)))
         throw new Exception('Assistant is busy (concurrent run limit reached)', 409);
 
-    $meta = spawnAssistantRun($gameId, $gameDirAbs, $text, $webMode, $assistantSessionId, $sessionOpencodeId);
+    $meta = spawnAssistantRun($gameId, $gameDirAbs, $runText, $webMode, $assistantSessionId, $sessionOpencodeId, ['mode' => $mode]);
     $runId = $meta['runId'];
 
     echo json_encode([
@@ -1024,6 +1091,7 @@ function publicRun(array $meta): array
         'status' => $meta['status'] ?? null,
         'snapshot' => $meta['snapshot'] ?? null,
         'webMode' => (bool) ($meta['webMode'] ?? false),
+        'mode' => $meta['mode'] ?? 'general',
         'followUpRunId' => $meta['followUpRunId'] ?? null,
         'autoFixAttempt' => (int) ($meta['autoFixAttempt'] ?? 0),
         'originRunId' => $meta['originRunId'] ?? null,
