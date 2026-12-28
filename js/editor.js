@@ -20,6 +20,7 @@ import { buildEditorContext } from '#/editor-context.js';
 import { buildFlowGraph, resolveEdgeAction } from '#/lib/flow/flow-graph.js';
 import { FlowGraphView } from '#/editor-graph.js';
 import { validateScriptModule } from '#/scripts/script-module.js';
+import { EditorAssistant } from '#/editor-assistant.js';
 
 export class ScenesEditor {
     constructor() {
@@ -45,6 +46,7 @@ export class ScenesEditor {
         this.$duplicateGameBtn = document.getElementById('duplicateGameBtn');
         this.$archiveGameBtn = document.getElementById('archiveGameBtn');
         this.$deleteGameBtn = document.getElementById('deleteGameBtn');
+        this.$assistantToggleBtn = document.getElementById('assistantToggleBtn');
         this.$uploadBgBtn = document.getElementById('uploadBgBtn');
         this.$uploadSpriteBtn = document.getElementById('uploadSpriteBtn');
         this.$statusBar = document.getElementById('statusBar');
@@ -139,6 +141,12 @@ export class ScenesEditor {
             onDeleteGroup: i => this.deleteGroup(i),
             onStatusMessage: message => this.setStatus(message),
         });
+
+        this.assistant = new EditorAssistant({
+            getGameId: () => this.currentGameId(),
+            hasUnsavedChanges: () => this.hasUnsavedSceneChanges(),
+            onFilesChanged: () => this.reloadAfterAssistant(),
+        });
     }
 
     async init() {
@@ -224,6 +232,7 @@ export class ScenesEditor {
         this.$duplicateGameBtn.disabled = !hasGame;
         this.$archiveGameBtn.disabled = !hasGame;
         this.$deleteGameBtn.disabled = !hasGame;
+        this.$assistantToggleBtn.disabled = !hasGame;
         const canUpload = hasGame && !!this.descriptor;
         this.$uploadBgBtn.disabled = !canUpload;
         this.$uploadSpriteBtn.disabled = !canUpload;
@@ -542,6 +551,7 @@ export class ScenesEditor {
 
         this.descriptor = await Utils.fetchTOML(this.game.descriptor);
         this.manageGameButtons();
+        this.assistant.bindGame(this.currentGameId());
 
         const sceneKeys = Object.keys(this.descriptor.scenes ?? {}).sort();
         this.$sceneSelect.innerHTML = '';
@@ -560,6 +570,7 @@ export class ScenesEditor {
 
     resetScene() {
         this.ast = null;
+        this._savedSceneText = null;
         this.sceneKey = null;
         this.selectedGroupIdx = -1;
         this.stageCursor = { groupIndex: 0, actionIndex: -1 };
@@ -592,6 +603,11 @@ export class ScenesEditor {
         const response = await Utils.fetch(`${this.game.resource}/${langPath}`);
         const content = await response.text();
         this.ast = new ActParser({ content }).parse();
+        try {
+            this._savedSceneText = this.buildSceneText();
+        } catch {
+            this._savedSceneText = null;
+        }
 
         this.selectedGroupIdx = this.ast.groups.length ? 0 : -1;
         this.stageCursor = {
@@ -1221,12 +1237,34 @@ export class ScenesEditor {
                 method: 'POST',
                 body: { content: text },
             });
+            this._savedSceneText = text;
             this.setStatus(`Сцена "${this.sceneKey}" сохранена на сервер`, 'success');
         } catch (error) {
             this.setStatus(`Не удалось сохранить: ${error.message}`, 'error');
         } finally {
             this.$saveBtn.disabled = false;
         }
+    }
+
+    hasUnsavedSceneChanges() {
+        if (!this.ast || this._savedSceneText == null)
+            return false;
+        try {
+            return this.buildSceneText() !== this._savedSceneText;
+        } catch {
+            return false;
+        }
+    }
+
+    // The assistant rewrites game files on disk behind the editor's back:
+    // reload descriptor + current scene so the stage shows its changes.
+    async reloadAfterAssistant() {
+        if (!this.game)
+            return;
+        const sceneKey = this.sceneKey;
+        await this.loadGame(this.game.resource);
+        if (sceneKey && this.descriptor?.scenes?.[sceneKey])
+            await this.loadScene(sceneKey);
     }
 
     refreshVarsDatalist() {
