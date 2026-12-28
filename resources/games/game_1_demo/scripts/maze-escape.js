@@ -5,7 +5,7 @@
 //   with keyboard, buttons and swipe input (all released via ctx.signal)
 // - assets through ctx.resources: maze layout JSON, a coin image and a
 //   coin sound by path from misc/, Vi's sprite URL by id for the HUD
-// - the full game API through ctx.game: dialogs (showPhrasePerson),
+// - the full game API through ctx.game: dialogs (showPhrase),
 //   variables (addVar) and stats (addStats)
 // - progress: every step is ctx.save()-ed; after a reload up() rebuilds
 //   the exact position from ctx.restoredState and run() resumes
@@ -137,8 +137,9 @@ export async function up(ctx) {
     function win() {
         state.won = true;
         ctx.game.handlersMap.action_addStats(['alive', 1]);
-        ctx.game.handlersMap.action_showPhrasePerson([
-            'vi.smile', null,
+        // Anonymous dialog on purpose: a person dialog would make its
+        // speaker visible, and the scene hid Vi for the maze on purpose.
+        ctx.game.handlersMap.action_showPhrase([
             `Выход найден! Монет: ${state.collected.size} из ${coinCells.size}, ходов: ${state.moves}`,
         ]);
         setTimeout(() => {
@@ -313,8 +314,7 @@ export async function up(ctx) {
     updateHud();
     rafId = requestAnimationFrame(loop);
 
-    ctx.game.handlersMap.action_showPhrasePerson([
-        'vi.smile', null,
+    ctx.game.handlersMap.action_showPhrase([
         state.won ? 'Ты уже нашёл выход — сцена продолжит игру.' : (data.hint ?? 'Найди выход из лабиринта!'),
     ]);
     if (state.won)

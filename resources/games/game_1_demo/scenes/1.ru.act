@@ -82,6 +82,13 @@ addStats(alive, bonus)
 [22]
 showPhrasePerson(vi.smile, null, "Я лучший!")
 
+[31]
+hidePerson(vi)
+runScript(maze_escape, "Лабиринт Ви")
+
+[32]
+showPhrasePerson(vi.smile, null, "Лабиринт пройден!")
+
 [23]
 gotoNextScene()
 
