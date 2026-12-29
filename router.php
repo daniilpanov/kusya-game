@@ -26,6 +26,14 @@ if (isset($cleanRoutes[$cleanPath])) {
     exit;
 }
 
+// Per-game play URL: /game/<id> serves the player page; game.html
+// derives the resource paths from the pathname.
+if (preg_match('#^/game/[^/]+$#', $cleanPath)) {
+    header('Content-Type: text/html; charset=utf-8');
+    readfile(__DIR__ . DIRECTORY_SEPARATOR . 'game.html');
+    exit;
+}
+
 if (preg_match('#^/api/games/?$#', $uri) || preg_match('#^/api/games/[^/]+/?$#', $uri))
     require __DIR__ . '/api/games.php';
 elseif (preg_match('#^/api/games/([^/]+)/scenes/?$#', $uri)

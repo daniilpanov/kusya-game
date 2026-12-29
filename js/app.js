@@ -204,12 +204,8 @@ export class NovelPlatformApp {
                 return;
             }
 
-            const params = new URLSearchParams({
-                game_resource: gameResource,
-                game_descriptor_uri: game.descriptor,
-            });
-
-            window.location.href = `game.html?${params.toString()}`;
+            const gameId = gameResource.split('/').filter(Boolean).pop();
+            window.location.href = `/game/${encodeURIComponent(gameId)}`;
         } finally {
             this.showLoading(false);
         }
