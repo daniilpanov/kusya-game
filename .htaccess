@@ -6,6 +6,9 @@ RewriteCond %{REQUEST_METHOD} OPTIONS
 RewriteRule ^(.*)$ $1 [R=200,L]
 
 ### API
+# Runtime state (users, game registry, sessions) is never web-accessible
+RewriteRule ^db(/.*)?$ - [F,L]
+
 # Games
 RewriteRule ^api/games/?$ api/games.php [QSA,L]
 RewriteRule ^api/games/([^/]+)/?$ api/games.php [QSA,L]
@@ -13,6 +16,9 @@ RewriteRule ^api/games/([^/]+)/?$ api/games.php [QSA,L]
 # Scenes
 RewriteRule ^api/games/([^/]+)/scenes/?$ api/scene.php [QSA,L]
 RewriteRule ^api/games/([^/]+)/scenes/([^/]+)/?$ api/scene.php [QSA,L]
+
+# Accounts
+RewriteRule ^api/auth(/.*)?$ api/auth.php [QSA,L]
 
 # AI assistant (OpenCode runs)
 RewriteRule ^api/games/([^/]+)/assistant(/.*)?$ api/assistant.php [QSA,L]

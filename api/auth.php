@@ -1,0 +1,221 @@
+<?php
+// Local accounts on PHP sessions with a JSON user store in db/
+// (outside the web root: router.php/.htaccess deny /db/). Passwords are
+// bcrypt hashes; the admin is seeded from the environment
+// (KUSYA_ADMIN_USER/KUSYA_ADMIN_PASS). Game ownership and activation
+// live in the server-side registry (api/game-state.php).
+
+function authStorePath(): string
+{
+    return dirname(__DIR__) . DIRECTORY_SEPARATOR . 'db' . DIRECTORY_SEPARATOR . 'users.json';
+}
+
+function authLoadUsers(): array
+{
+    $path = authStorePath();
+    if (!is_file($path))
+        return ['users' => []];
+    $data = json_decode((string) file_get_contents($path), true);
+    return is_array($data) && isset($data['users']) && is_array($data['users'])
+        ? $data
+        : ['users' => []];
+}
+
+function authSaveUsers(array $data): void
+{
+    $path = authStorePath();
+    $dir = dirname($path);
+    if (!is_dir($dir) && !mkdir($dir, 0700, true))
+        throw new Exception('Failed to create auth store', 500);
+    if (file_put_contents($path, json_encode($data, JSON_PRETTY_PRINT | JSON_UNESCAPED_UNICODE) . "\n", LOCK_EX) === false)
+        throw new Exception('Failed to write auth store', 500);
+}
+
+function authStartSession(): void
+{
+    if (session_status() === PHP_SESSION_NONE) {
+        $savePath = dirname(__DIR__) . DIRECTORY_SEPARATOR . 'db' . DIRECTORY_SEPARATOR . 'sessions';
+        if (!is_dir($savePath))
+            mkdir($savePath, 0700, true);
+        session_start(['cookie_httponly' => true, 'cookie_samesite' => 'Lax', 'save_path' => $savePath]);
+    }
+}
+
+// Seeds the admin account from the environment (never from the repo):
+// KUSYA_ADMIN_USER (default "admin") + KUSYA_ADMIN_PASS (required).
+// An existing account keeps its password; only the role is ensured.
+function authEnsureSeedAdmin(): void
+{
+    $password = getenv('KUSYA_ADMIN_PASS');
+    if ($password === false || $password === '')
+        return;
+    $name = strtolower(trim((string) (getenv('KUSYA_ADMIN_USER') ?: 'admin')));
+    if (!preg_match('/^[a-z0-9_-]{3,32}$/', $name) || strlen($password) < 8)
+        return;
+    $data = authLoadUsers();
+    foreach ($data['users'] as &$user) {
+        if (($user['name'] ?? '') === $name) {
+            if (($user['role'] ?? 'user') !== 'admin') {
+                $user['role'] = 'admin';
+                authSaveUsers($data);
+            }
+            return;
+        }
+    }
+    $data['users'][] = [
+        'name' => $name,
+        'hash' => password_hash($password, PASSWORD_DEFAULT),
+        'role' => 'admin',
+        'active' => true,
+        'created' => date('c'),
+    ];
+    authSaveUsers($data);
+}
+
+function authFindUser(array $data, string $name): ?array
+{
+    foreach ($data['users'] as $idx => $user) {
+        if (($user['name'] ?? '') === $name)
+            return [$idx, $user];
+    }
+    return null;
+}
+
+// The session alone is not trusted: the account must still exist (and
+// be active) in the store, otherwise the session is dropped. The reason
+// is exposed for the /me notice (deleted / deactivated by admin|self).
+function authCurrentUser(): ?string
+{
+    authStartSession();
+    $name = isset($_SESSION['user']) && is_string($_SESSION['user']) ? $_SESSION['user'] : null;
+    if ($name === null)
+        return null;
+    $found = authFindUser(authLoadUsers(), $name);
+    if ($found === null || ($found[1]['active'] ?? true) === false) {
+        $GLOBALS['authInvalidReason'] = $found === null
+            ? 'deleted'
+            : 'deactivated-' . (($found[1]['deactivatedBy'] ?? 'admin'));
+        $_SESSION = [];
+        session_destroy();
+        return null;
+    }
+    return $name;
+}
+
+function authCurrentRole(): ?string
+{
+    $name = authCurrentUser();
+    if ($name === null)
+        return null;
+    $found = authFindUser(authLoadUsers(), $name);
+    return $found === null ? null : ($found[1]['role'] ?? 'user');
+}
+
+// Creating games requires a logged-in user (any role, admin included);
+// the creator becomes the game's owner.
+function authValidateName(string $name): string
+{
+    $name = strtolower(trim($name));
+    if (!preg_match('/^[a-z0-9_-]{3,32}$/', $name))
+        throw new Exception('Имя: 3–32 символа, строчные буквы, цифры, _ и -', 400);
+    return $name;
+}
+
+function authJsonBody(): array
+{
+    $payload = json_decode(file_get_contents('php://input'), true);
+    if (!is_array($payload))
+        throw new Exception('Body must be JSON', 400);
+    return $payload;
+}
+
+function authDispatch(): void
+{
+    header('Content-Type: application/json');
+    if ($_SERVER['REQUEST_METHOD'] === 'OPTIONS') {
+        http_response_code(200);
+        exit();
+    }
+    try {
+        authEnsureSeedAdmin();
+        $parts = explode('/', trim((string) parse_url($_SERVER['REQUEST_URI'] ?? '', PHP_URL_PATH), '/'));
+        $action = $parts[2] ?? 'me';
+
+        if ($action === 'me') {
+            if ($_SERVER['REQUEST_METHOD'] !== 'GET')
+                throw new Exception('Method not allowed', 405);
+            $user = authCurrentUser();
+            echo json_encode(['success' => true, 'user' => $user,
+                              'role' => $user === null ? null : authCurrentRole(),
+                              'notice' => $GLOBALS['authInvalidReason'] ?? null]);
+            return;
+        }
+
+        if ($_SERVER['REQUEST_METHOD'] !== 'POST')
+            throw new Exception('Method not allowed', 405);
+
+        if ($action === 'logout') {
+            authStartSession();
+            $_SESSION = [];
+            session_destroy();
+            echo json_encode(['success' => true, 'user' => null]);
+            return;
+        }
+
+        $payload = authJsonBody();
+        $name = strtolower(trim((string) ($payload['name'] ?? '')));
+        $password = (string) ($payload['password'] ?? '');
+
+        if ($action !== 'register' && $action !== 'login')
+            throw new Exception('Not found', 404);
+        $name = authValidateName($name);
+        if (strlen($password) < 8)
+            throw new Exception('Пароль должен быть не короче 8 символов', 400);
+
+        $data = authLoadUsers();
+        $found = null;
+        foreach ($data['users'] as $user) {
+            if (($user['name'] ?? '') === $name) {
+                $found = $user;
+                break;
+            }
+        }
+
+        if ($action === 'register') {
+            if ($found !== null)
+                throw new Exception('Такое имя уже занято', 409);
+            $data['users'][] = [
+                'name' => $name,
+                'hash' => password_hash($password, PASSWORD_DEFAULT),
+                'role' => 'user',
+                'active' => true,
+                'created' => date('c'),
+            ];
+            authSaveUsers($data);
+            $found = ['role' => 'user'];
+        } else {
+            if ($found === null || !password_verify($password, (string) ($found['hash'] ?? '')))
+                throw new Exception('Неверное имя или пароль', 401);
+            if (($found['active'] ?? true) === false)
+                throw new Exception(($found['deactivatedBy'] ?? null) === 'self'
+                    ? 'Аккаунт деактивирован пользователем'
+                    : 'Аккаунт деактивирован администратором', 403);
+        }
+
+        authStartSession();
+        session_regenerate_id(true);
+        $_SESSION['user'] = $name;
+        echo json_encode(['success' => true, 'user' => $name, 'role' => $found['role'] ?? 'user']);
+    } catch (Exception $e) {
+        $code = $e->getCode() ?: 400;
+        http_response_code((int) $code);
+        echo json_encode(['success' => false, 'error' => $e->getMessage()]);
+    }
+}
+
+// Dispatch only for /api/auth requests: games.php/game.php include this
+// file for authCurrentUser() under their own routes (SCRIPT_FILENAME is
+// the router under php -S, so it cannot distinguish the entry point).
+$__authUriPath = trim((string) parse_url($_SERVER['REQUEST_URI'] ?? '', PHP_URL_PATH), '/');
+if (str_starts_with($__authUriPath, 'api/auth'))
+    authDispatch();

@@ -3,6 +3,15 @@
 //   php -S localhost:8080 router.php
 $uri = parse_url($_SERVER['REQUEST_URI'], PHP_URL_PATH);
 
+// Runtime state under db/ (users, game registry, sessions) must never
+// be served as static files.
+if (preg_match('#^/db(/|$)#', $uri)) {
+    http_response_code(403);
+    header('Content-Type: text/plain; charset=utf-8');
+    echo 'Forbidden';
+    exit;
+}
+
 if (preg_match('#^/api/games/?$#', $uri) || preg_match('#^/api/games/[^/]+/?$#', $uri))
     require __DIR__ . '/api/games.php';
 elseif (preg_match('#^/api/games/([^/]+)/scenes/?$#', $uri)
@@ -12,5 +21,7 @@ elseif (preg_match('#^/api/games/([^/]+)/(info|duplicate|archive|assets|download
     require __DIR__ . '/api/game.php';
 elseif (preg_match('#^/api/games/([^/]+)/assistant(/.*)?$#', $uri))
     require __DIR__ . '/api/assistant.php';
+elseif (preg_match('#^/api/auth(?:/[^/]+(?:/[^/]+)?)?/?$#', $uri))
+    require __DIR__ . '/api/auth.php';
 else
     return false; // serve the requested static file as-is
