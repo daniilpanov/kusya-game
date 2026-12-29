@@ -259,6 +259,69 @@
     margin: 4px 0 0;
 }
 
+/* Version tiers on the game card (owner/admin only) */
+/* Sketch (dev branch): version tiers on the game card (owner/admin only) */
+.game-tiers {
+    display: flex;
+    gap: 6px;
+    padding: 0 20px 10px;
+}
+
+.game-tier-btn {
+    flex: 1 1 0;
+    min-width: 0;
+    padding: 6px 8px;
+    border: 1px solid #c3cad4;
+    border-radius: 6px;
+    background: #fff;
+    cursor: pointer;
+    font: inherit;
+    font-size: 13px;
+}
+
+.game-tier-btn.active {
+    background: #344054;
+    border-color: #344054;
+    color: #fff;
+}
+
+.game-tier-btn:disabled {
+    opacity: 0.45;
+    cursor: not-allowed;
+}
+
+.game-tier-badge {
+    display: inline-block;
+    font-size: 11px;
+    color: #b42318;
+    font-weight: 600;
+}
+
+.game-tier-btn.active .game-tier-badge {
+    color: #ffb4a8;
+}
+
+.game-version-actions {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px;
+    padding: 0 20px 16px;
+}
+
+.game-version-btn {
+    flex: 1 1 45%;
+    min-width: 0;
+    margin: 0;
+    padding: 7px 8px;
+    font-size: 13px;
+    font-weight: 500;
+}
+
+.game-version-btn:disabled {
+    opacity: 0.45;
+    cursor: not-allowed;
+}
+
 /* Админка */
 .admin-panel {
     margin-top: 28px;
