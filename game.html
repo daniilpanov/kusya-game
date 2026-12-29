@@ -54,6 +54,7 @@
 <div id="pauseMenu" class="modal">
     <div class="modal-content">
         <h2>Меню</h2>
+        <p id="pauseTierBadge" class="pause-tier-badge"></p>
         <button id="resumeBtn" class="btn btn-primary">Продолжить</button>
         <button id="saveProgressBtn" class="btn btn-secondary">Сохранить игру</button>
         <button id="restartBtn" class="btn btn-secondary">Начать заново</button>
@@ -99,6 +100,18 @@
 
     if (!gameResource || !gameDescriptorUri)
         throw new Error('Missing required gameDescriptorUri');
+
+    // Pause-menu badge: which tier is being played. Its progress save is
+    // keyed by the tier resource, so saves never cross versions.
+    const gameTier = gameTierFromPath
+        ?? (gameResource.endsWith('.dev') ? 'dev' : gameResource.endsWith('.sketch') ? 'sketch' : 'prod');
+    const tierBadgeLabels = {
+        prod: 'Опубликованная версия',
+        dev: 'Дев-версия автора',
+        sketch: 'Скетч-версия',
+    };
+    document.getElementById('pauseTierBadge').textContent =
+        `Версия: ${tierBadgeLabels[gameTier]} · сохранение относится к этой версии`;
 
     const game = new Game(
         gameResource,
