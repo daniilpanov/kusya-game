@@ -4,9 +4,21 @@ services:
     ports:
       - "8080:80"
     env_file:
-      - .env
+      - path: .env
+        required: false
+    environment:
+      # Passed through when set in the shell or .env (see .env.example);
+      # the admin account is seeded from these on first auth request.
+      KUSYA_ADMIN_USER: ${KUSYA_ADMIN_USER:-}
+      KUSYA_ADMIN_PASS: ${KUSYA_ADMIN_PASS:-}
     volumes:
       - "./:/var/www/html:ro"
+      # Writable subtrees over the read-only root mount: runtime state
+      # (db/) and user games must be writable by www-data. On the host,
+      # make them group/world-writable for the container (dev only):
+      #   chmod -R a+rwX db resources/games
+      - "./db:/var/www/html/db"
+      - "./resources/games:/var/www/html/resources/games"
       - "./apache/000-default.conf:/etc/apache2/sites-available/000-default.conf:ro"
     networks:
       - novel-network
