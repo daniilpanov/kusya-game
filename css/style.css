@@ -109,6 +109,13 @@ body {
     animation: modalSlideIn 0.3s ease;
 }
 
+.pause-tier-badge {
+    margin: 0 0 14px;
+    color: #667085;
+    font-size: 14px;
+    text-align: center;
+}
+
 @keyframes modalSlideIn {
     from {
         opacity: 0;
