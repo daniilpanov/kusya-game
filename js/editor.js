@@ -165,6 +165,7 @@ export class ScenesEditor {
             getGameId: () => this.currentGameId(),
             hasUnsavedChanges: () => this.hasUnsavedSceneChanges(),
             onFilesChanged: () => this.reloadAfterAssistant(),
+            canRun: () => !this.game?.tiers || !!this.game.tiers.dev,
         });
 
         const filesHost = {
@@ -1550,7 +1551,9 @@ export class ScenesEditor {
         if (!this.game)
             return;
         const sceneKey = this.sceneKey;
-        await this.loadGame(this.game.resource);
+        const resource = this.game.resource;
+        await this.loadGames(resource);
+        await this.loadGame(resource);
         if (sceneKey && this.descriptor?.scenes?.[sceneKey])
             await this.loadScene(sceneKey);
     }
