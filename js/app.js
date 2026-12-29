@@ -88,6 +88,7 @@ export class NovelPlatformApp {
             onlyMine.checked = this.onlyMine;
         // The standard editor entry point exists only for signed-in users.
         document.getElementById('editorBtn')?.classList.toggle('hidden', !this.authUser);
+        document.getElementById('adminLink')?.classList.toggle('hidden', !this.isAdmin);
     }
 
     async loadGames() {
