@@ -129,6 +129,26 @@ function authCurrentRole(): ?string
 
 // Creating games requires a logged-in user (any role, admin included);
 // the creator becomes the game's owner.
+function authCanManageGame(?string $owner): bool
+{
+    $me = authCurrentUser();
+    return $me !== null && ($me === $owner || authCurrentRole() === 'admin');
+}
+
+function authRequireGameManager(?string $owner): void
+{
+    if (!authCanManageGame($owner))
+        throw new Exception('Игрой может управлять её владелец или администратор', 403);
+}
+
+function authRequireGameCreator(): string
+{
+    $me = authCurrentUser();
+    if ($me === null)
+        throw new Exception('Нужно войти, чтобы создать игру', 401);
+    return $me;
+}
+
 function authValidateName(string $name): string
 {
     $name = strtolower(trim($name));
