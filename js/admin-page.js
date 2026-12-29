@@ -60,9 +60,12 @@ function renderGames() {
 
         const label = document.createElement('span');
         label.className = 'admin-row-label';
-        label.textContent = game.active === false
+        const tierText = game.tiers
+            ? ` · дев: ${game.tiers.dev ? 'есть' : 'нет'}, скетч: ${game.tiers.sketch ? 'есть' : 'нет'}${game.tiers.prev ? ', откат доступен' : ''}${game.tiers.publishedAt ? ` · опубликован ${new Date(game.tiers.publishedAt).toLocaleDateString()}` : ''}`
+            : '';
+        label.textContent = (game.active === false
             ? `${name} · владелец: ${game.owner ?? '—'} — деактивирована (${game.deactivatedBy === 'admin' ? 'администратором' : 'автором'})`
-            : `${name} · владелец: ${game.owner ?? '—'}`;
+            : `${name} · владелец: ${game.owner ?? '—'}`) + tierText;
         row.appendChild(label);
 
         row.appendChild(rowButton('Название/описание', async () => {
@@ -72,10 +75,12 @@ function renderGames() {
             const description = prompt('Новое описание:', game[lang]?.description ?? '');
             if (description === null)
                 return;
+            if (!confirm('Название и описание изменятся сразу в опубликованной версии игры. Продолжить?'))
+                return;
             try {
                 await Utils.fetchJSON(`/api/games/${encodeURIComponent(id)}/info`, {
                     method: 'POST',
-                    body: { title, description },
+                    body: { title, description, target: 'prod' },
                 });
                 await reloadGames();
                 setStatus('Сохранено');
