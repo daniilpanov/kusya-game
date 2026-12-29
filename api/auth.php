@@ -84,6 +84,22 @@ function authFindUser(array $data, string $name): ?array
 // The session alone is not trusted: the account must still exist (and
 // be active) in the store, otherwise the session is dropped. The reason
 // is exposed for the /me notice (deleted / deactivated by admin|self).
+function authPublicUser(array $user): array
+{
+    return [
+        'name' => $user['name'] ?? '',
+        'role' => $user['role'] ?? 'user',
+        'active' => ($user['active'] ?? true) !== false,
+        'deactivatedBy' => $user['deactivatedBy'] ?? null,
+    ];
+}
+
+function authRequireAdmin(): void
+{
+    if (authCurrentRole() !== 'admin')
+        throw new Exception('Требуется учётная запись администратора', 403);
+}
+
 function authCurrentUser(): ?string
 {
     authStartSession();
@@ -150,6 +166,90 @@ function authDispatch(): void
                               'notice' => $GLOBALS['authInvalidReason'] ?? null]);
             return;
         }
+
+        if ($action === 'admin') {
+            $sub = $parts[3] ?? '';
+            authRequireAdmin();
+            if ($sub === 'users') {
+                if ($_SERVER['REQUEST_METHOD'] !== 'GET')
+                    throw new Exception('Method not allowed', 405);
+                $users = array_map('authPublicUser', authLoadUsers()['users']);
+                echo json_encode(['success' => true, 'users' => $users]);
+                return;
+            }
+            if ($_SERVER['REQUEST_METHOD'] !== 'POST')
+                throw new Exception('Method not allowed', 405);
+            $payload = authJsonBody();
+            if ($sub === 'create') {
+                $targetName = authValidateName((string) ($payload['name'] ?? ''));
+                $targetPassword = (string) ($payload['password'] ?? '');
+                if (strlen($targetPassword) < 8)
+                    throw new Exception('Пароль должен быть не короче 8 символов', 400);
+                $data = authLoadUsers();
+                if (authFindUser($data, $targetName) !== null)
+                    throw new Exception('Такое имя уже занято', 409);
+                $newUser = [
+                    'name' => $targetName,
+                    'hash' => password_hash($targetPassword, PASSWORD_DEFAULT),
+                    'role' => 'user',
+                    'active' => true,
+                    'created' => date('c'),
+                ];
+                $data['users'][] = $newUser;
+                authSaveUsers($data);
+                echo json_encode(['success' => true, 'user' => authPublicUser($newUser)]);
+                return;
+            }
+            if ($sub === 'set-active') {
+                $targetName = authValidateName((string) ($payload['name'] ?? ''));
+                if (!isset($payload['active']) || !is_bool($payload['active']))
+                    throw new Exception('active должно быть true или false', 400);
+                if ($targetName === authCurrentUser())
+                    throw new Exception('Нельзя деактивировать собственный аккаунт через админку', 400);
+                $data = authLoadUsers();
+                $found = authFindUser($data, $targetName);
+                if ($found === null)
+                    throw new Exception('Пользователь не найден', 404);
+                if (($found[1]['role'] ?? 'user') === 'admin')
+                    throw new Exception('Администраторов нельзя деактивировать через админку', 403);
+                $data['users'][$found[0]]['active'] = $payload['active'];
+                $data['users'][$found[0]]['deactivatedBy'] = $payload['active'] ? null : 'admin';
+                authSaveUsers($data);
+                echo json_encode(['success' => true, 'user' => authPublicUser($data['users'][$found[0]])]);
+                return;
+            }
+            if ($sub === 'set-password') {
+                $targetName = authValidateName((string) ($payload['name'] ?? ''));
+                $newPassword = (string) ($payload['newPassword'] ?? '');
+                if (strlen($newPassword) < 8)
+                    throw new Exception('Пароль должен быть не короче 8 символов', 400);
+                $data = authLoadUsers();
+                $found = authFindUser($data, $targetName);
+                if ($found === null)
+                    throw new Exception('Пользователь не найден', 404);
+                $data['users'][$found[0]]['hash'] = password_hash($newPassword, PASSWORD_DEFAULT);
+                authSaveUsers($data);
+                echo json_encode(['success' => true, 'user' => authPublicUser($data['users'][$found[0]])]);
+                return;
+            }
+            if ($sub === 'delete') {
+                $targetName = authValidateName((string) ($payload['name'] ?? ''));
+                if ($targetName === authCurrentUser())
+                    throw new Exception('Нельзя удалить собственный аккаунт', 400);
+                $data = authLoadUsers();
+                $found = authFindUser($data, $targetName);
+                if ($found === null)
+                    throw new Exception('Пользователь не найден', 404);
+                if (($found[1]['role'] ?? 'user') === 'admin')
+                    throw new Exception('Администраторов можно менять только через серверный стор', 403);
+                array_splice($data['users'], $found[0], 1);
+                authSaveUsers($data);
+                echo json_encode(['success' => true, 'deleted' => $targetName]);
+                return;
+            }
+            throw new Exception('Not found', 404);
+        }
+
 
         if ($_SERVER['REQUEST_METHOD'] !== 'POST')
             throw new Exception('Method not allowed', 405);
