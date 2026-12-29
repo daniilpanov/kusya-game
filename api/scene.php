@@ -2,6 +2,7 @@
 require_once __DIR__ . '/descriptor.php';
 require_once __DIR__ . '/act-scan.php';
 require_once __DIR__ . '/game-state.php';
+require_once __DIR__ . '/game-versions.php';
 
 header('Content-Type: application/json');
 
@@ -60,8 +61,9 @@ function sceneOp(string $gameId): void
     // Dev-only endpoint: no auth. Create/rename/delete scenes at the
     // descriptor level; deletion is refused while other scenes jump to
     // the scene, renaming rewrites gotoScene references everywhere.
-    $dir = sceneGameDir($gameId);
+    sceneGameDir($gameId);
     gameStateRequireManager($gameId);
+    $dir = ensureSketchDir($gameId);
     $payload = sceneJsonBody();
     $op = (string) ($payload['op'] ?? '');
     $descriptorPath = $dir . DIRECTORY_SEPARATOR . 'config' . DIRECTORY_SEPARATOR . 'descriptor.toml';
@@ -182,14 +184,14 @@ function saveScene($gameId, $sceneFile) {
     if (!is_array($payload) || !isset($payload['content']) || !is_string($payload['content']))
         throw new Exception('Body must be JSON: {"content": "<act text>"}', 400);
 
-    $scenesDir = realpath(__DIR__ . DIRECTORY_SEPARATOR . '..' . DIRECTORY_SEPARATOR . 'resources' . DIRECTORY_SEPARATOR . 'games' . DIRECTORY_SEPARATOR . $gameId . DIRECTORY_SEPARATOR . 'scenes');
+    gameStateRequireManager($gameId);
+    $workingDir = ensureSketchDir($gameId);
+    $scenesDir = realpath($workingDir . DIRECTORY_SEPARATOR . 'scenes');
     $targetPath = $scenesDir ? realpath($scenesDir . DIRECTORY_SEPARATOR . $sceneFile) : false;
 
     // Only existing scene files may be overwritten; realpath keeps the path inside the game scenes dir
     if (!$scenesDir || !$targetPath || strpos($targetPath, $scenesDir . DIRECTORY_SEPARATOR) !== 0)
         throw new Exception("Scene file not found in game \"$gameId\"", 404);
-
-    gameStateRequireManager($gameId);
 
     // Atomic write: tmp file in the same dir + rename; keep a one-shot backup
     $tmpPath = $targetPath . '.tmp';
