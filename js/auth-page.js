@@ -1,4 +1,5 @@
 import { Utils } from '#/utils.js';
+import { humanizeAuthError, validateCredentials, validateNewPassword } from '#/lib/auth-errors.js';
 
 // Standalone sign-in page (sketch): the games index stays uncluttered.
 // Successful login redirects to ?next= (same-origin path only, default /).
@@ -13,19 +14,6 @@ let authUser = null;
 function setStatus(text) {
     if (statusEl)
         statusEl.textContent = text;
-}
-
-// Human-readable auth errors: raw HTTP codes must not leak to the UI.
-function humanizeAuthError(error, action) {
-    if (error?.status === 401)
-        return action === 'change-password'
-            ? error.message || 'Неверный текущий пароль'
-            : 'Неверный логин или пароль';
-    if (error?.status >= 500)
-        return 'Неизвестная ошибка, попробуйте позже';
-    if (typeof navigator !== 'undefined' && !navigator.onLine)
-        return 'Нет соединения с сервером';
-    return error?.message || 'Неизвестная ошибка, попробуйте позже';
 }
 
 function render() {
@@ -43,6 +31,11 @@ function safeNext() {
 async function submit(action) {
     const name = document.getElementById('authName')?.value.trim() ?? '';
     const password = document.getElementById('authPass')?.value ?? '';
+    const invalid = validateCredentials(name, password);
+    if (invalid) {
+        setStatus(invalid);
+        return;
+    }
     try {
         const data = await Utils.fetchJSON(`/api/auth/${action}`, {
             method: 'POST',
@@ -72,6 +65,11 @@ document.getElementById('authLogoutBtn')?.addEventListener('click', async () => 
 document.getElementById('changePassBtn')?.addEventListener('click', async () => {
     const currentPassword = document.getElementById('currentPass')?.value ?? '';
     const newPassword = document.getElementById('newPass')?.value ?? '';
+    const invalidNew = validateNewPassword(newPassword);
+    if (invalidNew) {
+        setStatus(invalidNew);
+        return;
+    }
     try {
         await Utils.fetchJSON('/api/auth/change-password', {
             method: 'POST',
