@@ -429,6 +429,18 @@ try {
         assert.ok(schemaInvalid.body.errors.some((e) => /"path"/.test(e.message) && /"src"/.test(e.message)), JSON.stringify(schemaInvalid.body.errors));
         assert.ok(schemaInvalid.body.errors.some((e) => /position/.test(e.message)), JSON.stringify(schemaInvalid.body.errors));
     });
+    // Background display fields: invalid fit/focus must be reported.
+    const badFitDescriptor = DESCRIPTOR.replace('position = "static"',
+        'position = "static"\nfit = "stretch"\nfocus_x = "1.5"');
+    fs.writeFileSync(path.join(gameDir, 'config/descriptor.toml'), badFitDescriptor);
+    const fitInvalid = await rpc.tool('validate_game');
+    check('validate_game rejects invalid background fit/focus_x', () => {
+        assert.equal(fitInvalid.body.valid, false);
+        assert.ok(fitInvalid.body.errors.some((e) => /fit/.test(e.message)), JSON.stringify(fitInvalid.body.errors));
+        assert.ok(fitInvalid.body.errors.some((e) => /focus_x/.test(e.message)), JSON.stringify(fitInvalid.body.errors));
+    });
+    fs.writeFileSync(path.join(gameDir, 'config/descriptor.toml'), brokenDescriptor);
+
     const badWrite = await rpc.tool('write_file', { path: 'config/descriptor.toml', content: brokenDescriptor });
     check('write_file rejects a schema-invalid descriptor', () => {
         assert.equal(badWrite.isError, true);

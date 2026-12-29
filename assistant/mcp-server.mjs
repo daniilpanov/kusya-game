@@ -183,6 +183,15 @@ function descriptorSchemaErrors(descriptor) {
                 : `backgrounds.${id} requires "src" (bg file path)`);
         if (bg.position !== undefined && bg.position !== 'static' && bg.position !== 'scroll-x')
             errors.push(`backgrounds.${id}.position must be "static" or "scroll-x"`);
+        if (bg.fit !== undefined && bg.fit !== 'cover' && bg.fit !== 'contain')
+            errors.push(`backgrounds.${id}.fit must be "cover" or "contain"`);
+        for (const key of ['focus_x', 'focus_y']) {
+            if (bg[key] === undefined)
+                continue;
+            const n = Number(bg[key]);
+            if (!Number.isFinite(n) || n < 0 || n > 1)
+                errors.push(`backgrounds.${id}.${key} must be a number from 0 to 1`);
+        }
     }
     for (const [id, stat] of Object.entries(descriptor.stats ?? {})) {
         if (!isObject(stat))
