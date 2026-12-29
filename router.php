@@ -51,6 +51,8 @@ if (preg_match('#^/api/games/?$#', $uri) || preg_match('#^/api/games/[^/]+/?$#',
 elseif (preg_match('#^/api/games/([^/]+)/scenes/?$#', $uri)
     || preg_match('#^/api/games/([^/]+)/scenes/([^/]+)/?$#', $uri))
     require __DIR__ . '/api/scene.php';
+elseif (preg_match('#^/api/games/([^/]+)/versions/([^/]+)/?$#', $uri))
+    require __DIR__ . '/api/game-versions.php';
 elseif (preg_match('#^/api/games/([^/]+)/(info|duplicate|archive|assets|download-templates|entities|files|deactivate)/?$#', $uri))
     require __DIR__ . '/api/game.php';
 elseif (preg_match('#^/api/games/([^/]+)/assistant(/.*)?$#', $uri))

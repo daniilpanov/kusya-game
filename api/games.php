@@ -2,6 +2,7 @@
 require_once __DIR__ . '/descriptor.php';
 require_once __DIR__ . '/auth.php';
 require_once __DIR__ . '/game-state.php';
+require_once __DIR__ . '/game-versions.php';
 
 header('Content-Type: application/json');
 
@@ -61,7 +62,7 @@ function getGamesList() {
     $me = authCurrentUser();
     $isAdmin = $me !== null && authCurrentRole() === 'admin';
     foreach ($gameIds as $gameId) {
-        if ($gameId === '.' || $gameId === '..')
+        if ($gameId === '.' || $gameId === '..' || isTierEntryName($gameId))
             continue;
 
         $infoFilename = $rootGamesPath . $gameId . DIRECTORY_SEPARATOR . 'config' . DIRECTORY_SEPARATOR . 'info.json';
@@ -76,9 +77,14 @@ function getGamesList() {
             if (($state['active'] ?? true) === false
                 && !$isAdmin && $me !== ($state['owner'] ?? null))
                 continue;
-            unset($info['owner'], $info['active'], $info['deactivatedBy'], $info['deactivatedByName']);
-            $games[] = $info + gameStatePublicFields($gameId)
+            unset($info['owner'], $info['active'], $info['deactivatedBy'], $info['deactivatedByName'],
+                $info['tiers'], $info['canManage'], $info['workResource'], $info['workDescriptor']);
+            $listed = $info + gameStatePublicFields($gameId)
                 + ['resource' => $rootGamesUri . $gameId, 'descriptor' => $rootGamesUri . $gameId . '/config/descriptor.toml'];
+            $tierFields = tierPublicFields($gameId);
+            if ($tierFields !== null)
+                $listed += $tierFields;
+            $games[] = $listed;
         }
     }
 
@@ -177,12 +183,16 @@ TOML;
         throw $e;
     }
 
+    $created = $info + [
+        'resource' => '/resources/games/' . $id,
+        'descriptor' => '/resources/games/' . $id . '/config/descriptor.toml',
+    ];
+    $tierFields = tierPublicFields($id);
+    if ($tierFields !== null)
+        $created += $tierFields;
     echo json_encode([
         'success' => true,
-        'game' => $info + [
-            'resource' => '/resources/games/' . $id,
-            'descriptor' => '/resources/games/' . $id . '/config/descriptor.toml',
-        ],
+        'game' => $created,
     ]);
 }
 
@@ -316,6 +326,15 @@ function deleteGame(): void
     if (!rename($dir, $stagingDir))
         throw new Exception('Failed to delete game', 500);
     removeTreeCreate($stagingDir);
+    // Tier copies and the rollback backup go with the game.
+    foreach (['.dev', '.sketch'] as $suffix) {
+        $tierDir = $rootGamesPath . DIRECTORY_SEPARATOR . $gameId . $suffix;
+        if (is_dir($tierDir))
+            removeTreeCreate($tierDir);
+    }
+    $prevZip = $rootGamesPath . DIRECTORY_SEPARATOR . $gameId . '.prev.zip';
+    if (is_file($prevZip))
+        unlink($prevZip);
     gameStateRemove($gameId);
 
     echo json_encode(['success' => true, 'deleted' => $gameId]);
