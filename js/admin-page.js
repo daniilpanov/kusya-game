@@ -1,4 +1,5 @@
 import { Utils } from '#/utils.js';
+import { humanizeAuthError, validateCredentials, validateNewPassword } from '#/lib/auth-errors.js';
 
 // Admin panel: separate page with a sidebar (games / users /
 // password reset). The games index never carries admin controls; the
@@ -17,7 +18,7 @@ function setStatus(text, isError = false) {
 }
 
 function showError(error) {
-    setStatus(error?.status >= 500 ? 'Неизвестная ошибка, попробуйте позже' : error?.message ?? 'Неизвестная ошибка, попробуйте позже', true);
+    setStatus(humanizeAuthError(error, 'admin'), true);
 }
 
 function setSection(name) {
@@ -165,6 +166,11 @@ async function reloadUsers() {
 $('adminCreateUserBtn')?.addEventListener('click', async () => {
     const name = $('adminNewName')?.value.trim() ?? '';
     const password = $('adminNewPass')?.value ?? '';
+    const invalid = validateCredentials(name, password);
+    if (invalid) {
+        showError(new Error(invalid));
+        return;
+    }
     try {
         await Utils.fetchJSON('/api/auth/admin/create', {
             method: 'POST',
@@ -182,6 +188,11 @@ $('adminCreateUserBtn')?.addEventListener('click', async () => {
 $('resetPassBtn')?.addEventListener('click', async () => {
     const name = $('resetUserSelect')?.value ?? '';
     const newPassword = $('resetNewPass')?.value ?? '';
+    const invalidNew = validateNewPassword(newPassword);
+    if (invalidNew) {
+        showError(new Error(invalidNew));
+        return;
+    }
     try {
         await Utils.fetchJSON('/api/auth/admin/set-password', {
             method: 'POST',
