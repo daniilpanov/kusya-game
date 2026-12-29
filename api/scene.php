@@ -1,6 +1,7 @@
 <?php
 require_once __DIR__ . '/descriptor.php';
 require_once __DIR__ . '/act-scan.php';
+require_once __DIR__ . '/game-state.php';
 
 header('Content-Type: application/json');
 
@@ -60,6 +61,7 @@ function sceneOp(string $gameId): void
     // descriptor level; deletion is refused while other scenes jump to
     // the scene, renaming rewrites gotoScene references everywhere.
     $dir = sceneGameDir($gameId);
+    gameStateRequireManager($gameId);
     $payload = sceneJsonBody();
     $op = (string) ($payload['op'] ?? '');
     $descriptorPath = $dir . DIRECTORY_SEPARATOR . 'config' . DIRECTORY_SEPARATOR . 'descriptor.toml';
@@ -186,6 +188,8 @@ function saveScene($gameId, $sceneFile) {
     // Only existing scene files may be overwritten; realpath keeps the path inside the game scenes dir
     if (!$scenesDir || !$targetPath || strpos($targetPath, $scenesDir . DIRECTORY_SEPARATOR) !== 0)
         throw new Exception("Scene file not found in game \"$gameId\"", 404);
+
+    gameStateRequireManager($gameId);
 
     // Atomic write: tmp file in the same dir + rename; keep a one-shot backup
     $tmpPath = $targetPath . '.tmp';
