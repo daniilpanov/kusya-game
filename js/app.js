@@ -8,16 +8,77 @@ export class NovelPlatformApp {
         this.games = [];
         this.mappedGames = {};
         this.isLoading = false;
+        this.authUser = null;
+        this.authRole = null;
     }
 
     async init() {
         try {
+            this.wireAuth();
             await this.loadGames();
+            await this.loadAuth();
             this.renderGames();
         } catch (error) {
             console.error('App initialization failed:', error);
             this.showError('Не удалось инициализировать приложение');
         }
+    }
+
+    // Session login via /api/auth: the index shows the sign-in link
+    // and the current-user chip; write APIs are guarded server-side.
+    wireAuth() {
+        document.getElementById('editorBtn')?.addEventListener('click', () => {
+            window.location.href = '/editor.html';
+        });
+        document.getElementById('authLogoutBtn')?.addEventListener('click', async () => {
+            try {
+                await Utils.fetchJSON('/api/auth/logout', { method: 'POST' });
+            } catch { /* already logged out */ }
+            this.authUser = null;
+            this.authRole = null;
+            this.renderAuth();
+            await this.loadGames();
+            this.renderGames();
+        });
+    }
+
+    async loadAuth() {
+        try {
+            const data = await Utils.fetchJSON('/api/auth/me');
+            this.authUser = data.user ?? null;
+            this.authRole = data.role ?? null;
+            if (data.notice) {
+                const notices = {
+                    'deleted': 'Аккаунт удалён администратором',
+                    'deactivated-admin': 'Аккаунт деактивирован администратором',
+                    'deactivated-self': 'Аккаунт деактивирован пользователем',
+                };
+                this.showError(notices[data.notice] ?? 'Сессия завершена');
+            }
+        } catch {
+            this.authUser = null;
+            this.authRole = null;
+        }
+        this.renderAuth();
+    }
+
+    get isAdmin() {
+        return this.authRole === 'admin';
+    }
+
+    renderAuth() {
+        const userBox = document.getElementById('authUser');
+        if (!userBox)
+            return;
+        // Sign-in itself lives on /auth.html; the index only shows a
+        // compact entry point (or the signed-in chip).
+        document.getElementById('authLoginLink')?.classList.toggle('hidden', !!this.authUser);
+        userBox.classList.toggle('hidden', !this.authUser);
+        const nameEl = document.getElementById('authUserName');
+        if (nameEl)
+            nameEl.textContent = this.authUser ? `Вы: ${this.authUser}` : '';
+        // The standard editor entry point exists only for signed-in users.
+        document.getElementById('editorBtn')?.classList.toggle('hidden', !this.authUser);
     }
 
     async loadGames() {
@@ -58,7 +119,9 @@ export class NovelPlatformApp {
             return;
         }
 
-        gamesGrid.innerHTML = this.games.filter(game => game.langs.indexOf(this.lang) > -1).map(game => {
+        gamesGrid.innerHTML = this.games
+            .filter(game => game.langs.indexOf(this.lang) > -1)
+            .map(game => {
             this.mappedGames[game.resource] = game;
             const hasSave = hasProgress(game.resource);
             return `
@@ -71,6 +134,8 @@ export class NovelPlatformApp {
                     <div class="game-info">
                         <h3>${Utils.escapeHtml(game[this.lang].name)}</h3>
                         <p class="game-description">${Utils.escapeHtml(game[this.lang].description || '')}</p>
+                        ${game.owner ? `<p class="game-owner">Владелец: ${Utils.escapeHtml(game.owner)}</p>` : ''}
+                        ${game.active === false ? `<p class="game-deactivated">Деактивирована ${game.deactivatedBy === 'admin' ? 'администратором' : 'автором'} — видна только вам</p>` : ''}
                     </div>
                     <div class="game-actions">
                         <button class="act-start-game btn btn-primary">
