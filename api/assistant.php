@@ -21,6 +21,9 @@
 // with no auth; the assistant inherits that trust model, limited to the
 // selected game's files plus a pre-run snapshot for rollback.
 
+require_once __DIR__ . '/auth.php';
+require_once __DIR__ . '/game-state.php';
+
 header('Content-Type: application/json');
 
 if ($_SERVER['REQUEST_METHOD'] === 'OPTIONS') {
@@ -35,6 +38,12 @@ try {
 
     $gameId = $uriParts[2];
     $rest = array_slice($uriParts, 4);
+
+    // The assistant edits the selected game: same gate as the editor —
+    // signed-in game owner or admin only (server-side registry).
+    if (authCurrentUser() === null)
+        throw new Exception('Нужно войти', 401);
+    gameStateRequireManager($gameId);
 
     if ($rest === ['session']) {
         requireMethod('GET');

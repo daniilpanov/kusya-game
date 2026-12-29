@@ -24,7 +24,7 @@ RewriteRule ^api/auth(/.*)?$ api/auth.php [QSA,L]
 RewriteRule ^api/games/([^/]+)/assistant(/.*)?$ api/assistant.php [QSA,L]
 
 # Game management (info/duplicate/archive/assets)
-RewriteRule ^api/games/([^/]+)/(info|duplicate|archive|assets|download-templates|entities|files)/?$ api/game.php [QSA,L]
+RewriteRule ^api/games/([^/]+)/(info|duplicate|archive|assets|download-templates|entities|files|deactivate)/?$ api/game.php [QSA,L]
 
 # PHP config
 <FilesMatch "\.php$">
