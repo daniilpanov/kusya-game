@@ -1,4 +1,4 @@
-import { backgroundStyle } from '#/lib/layout/background-style.js';
+import { backgroundStyle, isPortraitViewport, pickBackgroundImage } from '#/lib/layout/background-style.js';
 
 const validateCoordinates = (x, y) => {
     x = Number.parseFloat(x);
@@ -50,9 +50,11 @@ export const createHandlersMap = () => ({
         if (!background)
             throw new Error(`Background "${bgKey}" not found`);
 
+        this._currentBackgroundKey = bgKey;
+        const img = pickBackgroundImage(background, isPortraitViewport());
         this.bgWrapper.innerHTML = "";
-        Object.assign(background.img.style ??= {}, backgroundStyle(background));
-        this.bgWrapper.appendChild(background.img);
+        Object.assign(img.style ??= {}, backgroundStyle(background));
+        this.bgWrapper.appendChild(img);
     },
     action_if([ condition, target ]) {
         if (this.expressionsParser.evaluate(condition))
