@@ -14,9 +14,14 @@ RewriteRule ^auth/?$ auth.html [L]
 RewriteRule ^admin/?$ admin.html [L]
 RewriteRule ^editor/?$ editor.html [L]
 RewriteRule ^viewport/?$ viewport.html [L]
+RewriteRule ^404/?$ 404.html [L]
+ErrorDocument 404 /404
 
 # Per-game play URL: /game/<id> serves the player page (game.html
-# derives resource paths from the pathname)
+# derives resource paths from the pathname); unknown ids fall
+# through to the 404 document above.
+RewriteCond %{DOCUMENT_ROOT}/resources/games/$1 -d
+RewriteCond %{DOCUMENT_ROOT}/resources/games/$1/config/info.json -f
 RewriteRule ^game/([^/]+)/?$ game.html [L,QSA]
 
 # Games

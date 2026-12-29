@@ -39,7 +39,6 @@ export class ScenesEditor {
         this.authUser = null;
         this.authRole = null;
         this.$editorContainer = document.getElementById('editorContainer');
-        this.$editorGate = document.getElementById('editorGate');
         this.$gameSelect = document.getElementById('gameSelect');
         this.$sceneSelect = document.getElementById('sceneSelect');
         this.$exportBtn = document.getElementById('exportBtn');
@@ -192,11 +191,11 @@ export class ScenesEditor {
             this.authRole = null;
         }
         if (!this.authUser) {
-            this.$editorGate?.classList.remove('hidden');
+            // Anonymous visitors do not get an editor page at all.
+            location.replace('/404');
             return false;
         }
         this.$editorContainer?.classList.remove('hidden');
-        this.$editorGate?.classList.add('hidden');
         return true;
     }
 

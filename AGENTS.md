@@ -338,7 +338,7 @@ resources/games/<game_id>/
 
 ## API
 
-Роутинг: Apache `.htaccess` (docker) или `router.php` для `php -S`. Ответы — JSON `{success, ...}` / `{success:false, error}`.
+Роутинг: Apache `.htaccess` (docker) или `router.php` для `php -S`. Ответы — JSON `{success, ...}` / `{success:false, error}`. Страницы — чистые URL без `.html` (`/auth`, `/admin`, `/editor`, `/viewport`), игра — `/game/<id>` (несуществующий id и прочие неизвестные пути — `404.html` с 404-статусом; аноним в редакторе и не-админ в админке редиректятся на `/404` клиентски). Legacy-ссылки с `game.html?game_resource=…` продолжают работать.
 
 | Метод | Путь | Назначение |
 |---|---|---|
