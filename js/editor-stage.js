@@ -8,6 +8,7 @@ import { createStagePreview } from '#/editor-preview.js';
 import { buildStageSnapshot } from '#/lib/scene/stage-state.js';
 import { pointerToAnchor, snapAnchor } from '#/lib/scene/drag-binding.js';
 import { computeAnchorStyles } from '#/lib/layout/anchor.js';
+import { backgroundStyle } from '#/lib/layout/background-style.js';
 import { describeAction, paletteByCategory, ACTION_CATEGORIES } from '#/action-specs.js';
 import { renderActionForm } from '#/editor-action-form.js';
 
@@ -301,6 +302,12 @@ export class LiveStageView {
             backgroundUrl: key => key == null
                 ? null
                 : (editorContext.backgrounds ?? []).find(bg => bg.id === String(key))?.url ?? null,
+            backgroundStyle: key => {
+                if (key == null)
+                    return null;
+                const bg = (editorContext.backgrounds ?? []).find(entry => entry.id === String(key));
+                return backgroundStyle({ fit: bg?.fit, focus_x: bg?.focusX, focus_y: bg?.focusY });
+            },
             spriteUrl: (personId, spriteId) => {
                 const person = personOf(personId);
                 if (!person)

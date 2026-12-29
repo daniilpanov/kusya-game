@@ -9,7 +9,7 @@ assert.equal(assetURL('resources/games/game_1_demo', 'bg/bg1.png'), 'resources/g
 const descriptor = {
     templates: { styles: 'styles.css', dialog: 'dialog_template.html', choices: 'choices_template.html' },
     scenes: { 1: { RU: 'scenes/1.ru.act' }, 2: { RU: 'scenes/2.ru.act' } },
-    backgrounds: { 1: { src: 'bg/bg1.png' }, 2: { src: 'bg/bg2.png' } },
+    backgrounds: { 1: { src: 'bg/bg1.png' }, 2: { src: 'bg/bg2.png', fit: 'contain', focus_x: '0.25', focus_y: '0.75' } },
     scripts: { clicker: 'scripts/clicker.js' },
     persons: {
         vi: { name: 'Vi', sprites: { default: 'sprites/vi/def.png', smile: 'sprites/vi/smile.png' } },
@@ -30,8 +30,8 @@ assert.deepEqual(context.scripts, [
     { id: 'clicker', path: 'scripts/clicker.js', url: 'resources/games/game_1_demo/scripts/clicker.js' },
 ]);
 assert.deepEqual(context.backgrounds, [
-    { id: '1', url: 'resources/games/game_1_demo/bg/bg1.png' },
-    { id: '2', url: 'resources/games/game_1_demo/bg/bg2.png' },
+    { id: '1', url: 'resources/games/game_1_demo/bg/bg1.png', fit: null, focusX: null, focusY: null },
+    { id: '2', url: 'resources/games/game_1_demo/bg/bg2.png', fit: 'contain', focusX: '0.25', focusY: '0.75' },
 ]);
 assert.deepEqual(context.persons, [
     {
