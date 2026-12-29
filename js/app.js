@@ -1,5 +1,9 @@
 import { Utils } from '#/utils.js';
 import { hasProgress, clearProgress } from '#/lib/save/progress-save.js';
+import {
+    TIER_LABELS, tierResource, tierPlayUrl, tierAvailable,
+    versionActionsHtml, bindVersionActions,
+} from '#/game-versions.js';
 
 export class NovelPlatformApp {
     lang = "RU";
@@ -7,6 +11,7 @@ export class NovelPlatformApp {
     constructor() {
         this.games = [];
         this.mappedGames = {};
+        this.tierByResource = {};
         this.isLoading = false;
         this.authUser = null;
         this.authRole = null;
@@ -134,7 +139,25 @@ export class NovelPlatformApp {
             .filter(game => !this.onlyMine || game.owner === this.authUser)
             .map(game => {
             this.mappedGames[game.resource] = game;
-            const hasSave = hasProgress(game.resource);
+            // Version tiers are shown only to the game's owner/admin;
+            // everyone else keeps the plain published-game card.
+            const canTiers = !!(game.canManage && game.tiers);
+            const wantedTier = canTiers ? (this.tierByResource[game.resource] ?? 'prod') : 'prod';
+            const activeTier = canTiers && tierAvailable(game, wantedTier) ? wantedTier : 'prod';
+            this.tierByResource[game.resource] = activeTier;
+            const hasSave = hasProgress(tierResource(game, activeTier));
+            const tierButtons = canTiers ? `
+                    <div class="game-tiers">
+                        ${['prod', 'dev', 'sketch'].map(t => {
+                            const available = tierAvailable(game, t);
+                            const badge = t === 'sketch' && game.tiers.sketch
+                                ? ' <span class="game-tier-badge">есть изменения</span>'
+                                : (t === 'dev' && game.tiers.devUnpublished ? ' <span class="game-tier-badge">не опубликована</span>' : '');
+                            const hint = available ? TIER_LABELS[t]
+                                : (t === 'dev' ? 'Дев-версии пока нет — нажмите «Начать создавать новую версию»' : 'Скетча пока нет — он появится при первой правке');
+                            return `<button type="button" class="game-tier-btn${activeTier === t ? ' active' : ''}" data-tier="${t}"${available ? '' : ' disabled'} title="${Utils.escapeHtml(hint)}">${TIER_LABELS[t]}${badge}</button>`;
+                        }).join('')}
+                    </div>` : '';
             return `
                 <div class="game-card" data-game-id="${game.resource}">
                     <div class="game-image">
@@ -148,6 +171,7 @@ export class NovelPlatformApp {
                         ${game.owner ? `<p class="game-owner">Владелец: ${Utils.escapeHtml(game.owner)}</p>` : ''}
                         ${game.active === false ? `<p class="game-deactivated">Деактивирована ${game.deactivatedBy === 'admin' ? 'администратором' : 'автором'} — видна только вам</p>` : ''}
                     </div>
+                    ${tierButtons}
                     <div class="game-actions">
                         <button class="act-start-game btn btn-primary">
                             <span class="btn-icon">🎮</span>
@@ -155,6 +179,7 @@ export class NovelPlatformApp {
                         </button>
                         ${hasSave ? '<button class="act-restart-game btn btn-secondary">Начать заново</button>' : ''}
                     </div>
+                    ${canTiers ? `<div class="game-version-actions">${versionActionsHtml(game)}</div>` : ''}
                 </div>
             `;
         }).join('');
@@ -172,11 +197,12 @@ export class NovelPlatformApp {
                 card.style.transform = 'translateY(0)');
 
             const gameResource = card.getAttribute('data-game-id');
+            const selectedTier = () => this.tierByResource[gameResource] ?? 'prod';
             const [ playBtn ] = card.getElementsByClassName('act-start-game');
             if (playBtn && gameResource) {
                 playBtn.addEventListener('click', async e => {
                     if (e.target.closest('.game-card'))
-                        await this.startGame(gameResource);
+                        await this.startGame(gameResource, selectedTier());
                 });
             }
 
@@ -186,14 +212,31 @@ export class NovelPlatformApp {
                     e.stopPropagation();
                     if (!confirm('Начать заново? Весь сохранённый прогресс будет потерян.'))
                         return;
-                    clearProgress(gameResource);
-                    await this.startGame(gameResource);
+                    const game = this.mappedGames[gameResource];
+                    clearProgress(game ? tierResource(game, selectedTier()) : gameResource);
+                    await this.startGame(gameResource, selectedTier());
+                });
+            }
+
+            card.querySelectorAll('.game-tier-btn').forEach(btn => {
+                btn.addEventListener('click', e => {
+                    e.stopPropagation();
+                    this.tierByResource[gameResource] = btn.dataset.tier;
+                    this.renderGames();
+                });
+            });
+
+            const cardGame = this.mappedGames[gameResource];
+            if (cardGame?.canManage && cardGame?.tiers) {
+                bindVersionActions(card, () => this.mappedGames[gameResource], {
+                    onDone: async () => { this.renderGames(); },
+                    onError: error => this.showError(error.message),
                 });
             }
         });
     }
 
-    async startGame(gameResource) {
+    async startGame(gameResource, tier = 'prod') {
         this.showLoading(true, 'Запуск игры...');
 
         try {
@@ -204,8 +247,7 @@ export class NovelPlatformApp {
                 return;
             }
 
-            const gameId = gameResource.split('/').filter(Boolean).pop();
-            window.location.href = `/game/${encodeURIComponent(gameId)}`;
+            window.location.href = tierPlayUrl(game, tier);
         } finally {
             this.showLoading(false);
         }
