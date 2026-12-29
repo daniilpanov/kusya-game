@@ -87,10 +87,13 @@
 
     const params = Utils.getUrlParams();
 
-    // /game/<id> derives the resource paths; legacy ?game_resource=…&game_descriptor_uri=… still works.
-    const gameIdFromPath = location.pathname.match(/^\/game\/([^/]+)\/?$/)?.[1];
+    // /game/<id> derives the resource paths; /game/<id>/dev|sketch adds
+    // the tier suffix. Legacy ?game_resource=…&game_descriptor_uri=… still works.
+    const gamePathMatch = location.pathname.match(/^\/game\/([^/]+)(?:\/(dev|sketch))?\/?$/);
+    const gameIdFromPath = gamePathMatch?.[1];
+    const gameTierFromPath = gamePathMatch?.[2] ?? null;
     const gameResource = params.get('game_resource')
-        ?? (gameIdFromPath ? `resources/games/${decodeURIComponent(gameIdFromPath)}` : null);
+        ?? (gameIdFromPath ? `resources/games/${decodeURIComponent(gameIdFromPath)}${gameTierFromPath ? '.' + gameTierFromPath : ''}` : null);
     const gameDescriptorUri = params.get('game_descriptor_uri')
         ?? (gameResource ? `${gameResource}/config/descriptor.toml` : null);
 
