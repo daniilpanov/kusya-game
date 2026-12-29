@@ -1,0 +1,56 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Novel Platform - Вход</title>
+    <link rel="stylesheet" href="css/style.css">
+    <link rel="stylesheet" href="css/app.css">
+</head>
+<body>
+<div class="container">
+    <header class="header">
+        <h1>Novel Platform</h1>
+        <p>Платформа для интерактивных визуальных новелл · <a href="/">На главную</a></p>
+    </header>
+
+    <main class="main auth-page">
+        <section id="authFormBox">
+            <h2>Вход</h2>
+            <form id="authForm">
+                <input id="authName" type="text" placeholder="Имя" autocomplete="username">
+                <input id="authPass" type="password" placeholder="Пароль" autocomplete="current-password">
+                <button id="authLoginBtn" type="button">Войти</button>
+                <button id="authRegisterBtn" type="button">Регистрация</button>
+            </form>
+        </section>
+
+        <section id="authAccountBox" class="hidden">
+            <h2>Аккаунт</h2>
+            <p id="authAccountName"></p>
+            <div class="auth-account-actions">
+                <button id="authLogoutBtn" type="button">Выйти</button>
+                <button id="deactivateSelfBtn" type="button">Деактивировать аккаунт</button>
+            </div>
+            <form id="changePassForm">
+                <input id="currentPass" type="password" placeholder="Текущий пароль" autocomplete="current-password">
+                <input id="newPass" type="password" placeholder="Новый пароль" autocomplete="new-password">
+                <button id="changePassBtn" type="button">Сменить пароль</button>
+            </form>
+            <p><a href="/">На главную</a> · <a href="/editor.html">Редактор</a></p>
+        </section>
+
+        <div id="authStatus" class="auth-status"></div>
+    </main>
+</div>
+
+<script type="importmap">
+{
+    "imports": {
+        "#/": "./js/"
+    }
+}
+</script>
+<script type="module" src="js/auth-page.js"></script>
+</body>
+</html>

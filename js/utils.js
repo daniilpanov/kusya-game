@@ -23,10 +23,14 @@ export class Utils {
     }
 
     static async fetchJSON(url, options = {}) {
-        const data = await (await this.fetch(url, options)).json();
+        const response = await this.fetch(url, options);
+        const data = await response.json().catch(() => ({}));
 
-        if (!data.success)
-            throw new Error('Fetch error: ' + (data.error || 'API request failed'));
+        if (!response.ok || !data.success) {
+            const error = new Error(data.error || `HTTP ${response.status}`);
+            error.status = response.status;
+            throw error;
+        }
 
         return data;
     }
