@@ -35,9 +35,30 @@ $serve404 = static function (): void {
     exit;
 };
 
+require_once __DIR__ . '/api/auth.php';
+require_once __DIR__ . '/api/game-state.php';
+
+// Tier play URL: /game/<id>/dev|sketch — signed-in game owner or admin
+// only; everyone else (and a missing tier) gets a real 404.
+if (preg_match('#^/game/([^/]+)/(dev|sketch)$#', $cleanPath, $tierMatch)) {
+    $tierBaseId = $tierMatch[1];
+    if (!preg_match('/^[A-Za-z0-9_-]+$/', $tierBaseId)
+        || !authCanManageGame(gameStateOwner($tierBaseId)))
+        $serve404();
+    $tierDir = __DIR__ . DIRECTORY_SEPARATOR . 'resources' . DIRECTORY_SEPARATOR . 'games' . DIRECTORY_SEPARATOR
+        . $tierBaseId . ($tierMatch[2] === 'dev' ? '.dev' : '.sketch');
+    if (!is_dir($tierDir) || !is_file($tierDir . DIRECTORY_SEPARATOR . 'config' . DIRECTORY_SEPARATOR . 'info.json'))
+        $serve404();
+    header('Content-Type: text/html; charset=utf-8');
+    readfile(__DIR__ . DIRECTORY_SEPARATOR . 'game.html');
+    exit;
+}
+
 // Per-game play URL: /game/<id> serves the player page; game.html
 // derives the resource paths from the pathname. Unknown ids are 404.
 if (preg_match('#^/game/([^/]+)$#', $cleanPath, $gameMatch)) {
+    if (!preg_match('/^[A-Za-z0-9_-]+$/', $gameMatch[1]))
+        $serve404();
     $gameDir = __DIR__ . DIRECTORY_SEPARATOR . 'resources' . DIRECTORY_SEPARATOR . 'games' . DIRECTORY_SEPARATOR . $gameMatch[1];
     if (!is_dir($gameDir) || !is_file($gameDir . DIRECTORY_SEPARATOR . 'config' . DIRECTORY_SEPARATOR . 'info.json'))
         $serve404();
@@ -58,8 +79,18 @@ elseif (preg_match('#^/api/games/([^/]+)/(info|duplicate|archive|assets|download
 elseif (preg_match('#^/api/games/([^/]+)/assistant(/.*)?$#', $uri))
     require __DIR__ . '/api/assistant.php';
 elseif (preg_match('#^/api/auth(?:/[^/]+(?:/[^/]+)?)?/?$#', $uri))
-    require __DIR__ . '/api/auth.php';
+    require_once __DIR__ . '/api/auth.php';
 else {
+    // Tier copies are owner/admin-only; the prev backup and staging
+    // directories are never served at all.
+    if (preg_match('#^/resources/games/([^/]+)\.(dev|sketch)(/.*)?$#', $uri, $tierAsset)) {
+        if (!preg_match('/^[A-Za-z0-9_-]+$/', $tierAsset[1])
+            || !authCanManageGame(gameStateOwner($tierAsset[1])))
+            $serve404();
+    } elseif (preg_match('#^/resources/games/[^/]+\.prev\.zip$#', $uri)
+        || preg_match('#^/resources/games/\.(tmp-|deleted-)[^/]+(/.*)?$#', $uri)) {
+        $serve404();
+    }
     // Genuinely unknown paths get the 404 page (existing files and
     // directories fall through to the built-in server as before).
     $candidate = __DIR__ . $uri;

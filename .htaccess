@@ -17,6 +17,14 @@ RewriteRule ^viewport/?$ viewport.html [L]
 RewriteRule ^404/?$ 404.html [L]
 ErrorDocument 404 /404
 
+# Tiered game versions: the dev/sketch pages and assets are
+# owner/admin-only — the PHP gateways check the session against the
+# server-side registry. The prev backup and staging dirs never serve.
+RewriteRule ^game/([^/]+)/(dev|sketch)/?$ tier-page.php?id=$1&tier=$2 [L,QSA]
+RewriteRule ^resources/games/([^/]+)\.(dev|sketch)(/.*)?$ tier-asset.php?id=$1&tier=$2&path=$3 [L]
+RewriteRule ^resources/games/[^/]+\.prev\.zip$ - [L,R=404]
+RewriteRule ^resources/games/\.(tmp-|deleted-)[^/]+(/.*)?$ - [L,R=404]
+
 # Per-game play URL: /game/<id> serves the player page (game.html
 # derives resource paths from the pathname); unknown ids fall
 # through to the 404 document above.
