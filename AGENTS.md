@@ -364,8 +364,8 @@ resources/games/<game_id>/
 
 ```bash
 cp .env.example .env       # задать KUSYA_ADMIN_PASS (сид админа)
-chmod -R a+rwX db resources/games   # контейнерный www-data пишет в db/ и игры поверх ro-монтажа репозитория
-docker compose up -d       # http://localhost:8080
+chmod -R a+rwX db resources/games   # контейнерный www-data пишет только в db/ и игры (код монтируется ro по нужным путям)
+docker compose up -d --build       # http://localhost:8080 (в образе также node + opencode v2 для ассистента)
 # без Docker (нужны -d флаги: дефолтный upload-лимит PHP 2M не пускает фоны по 4MB;
 # для Apache тот же лимит задан в .user.ini в корне репо)
 php -d upload_max_filesize=32M -d post_max_size=32M -S localhost:8080 router.php
