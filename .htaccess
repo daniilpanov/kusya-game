@@ -15,6 +15,10 @@ RewriteRule ^admin/?$ admin.html [L]
 RewriteRule ^editor/?$ editor.html [L]
 RewriteRule ^viewport/?$ viewport.html [L]
 
+# Per-game play URL: /game/<id> serves the player page (game.html
+# derives resource paths from the pathname)
+RewriteRule ^game/([^/]+)/?$ game.html [L,QSA]
+
 # Games
 RewriteRule ^api/games/?$ api/games.php [QSA,L]
 RewriteRule ^api/games/([^/]+)/?$ api/games.php [QSA,L]
