@@ -71,4 +71,15 @@ const blocksFor = (css, selector) => {
     assert.match(editorCss, /min-height:\s*44px/, 'mobile form inputs are touch-sized');
 }
 
+// --- Backgrounds fill the scene on any aspect ratio ---
+{
+    const bgBlocks = blocksFor(gameCss, '.scene-background > img');
+    assert.ok(bgBlocks.length >= 1, 'background img rule exists');
+    const bg = bgBlocks.join('\n');
+    assert.match(bg, /object-fit:\s*cover/, 'background defaults to cover');
+    assert.match(bg, /width:\s*100%/, 'background spans the scene width');
+    assert.match(bg, /height:\s*100%/, 'background spans the scene height');
+    assert.ok(!/min-width|min-height/.test(bg), 'no intrinsic-size floors left (overflow on phones)');
+}
+
 console.log('All mobile layout tests passed!');

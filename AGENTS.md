@@ -139,7 +139,7 @@ const text = new ActSerializer({ groups }).serialize(); // или serialize(pars
 ## Action handlers (`js/actions.js`)
 
 ```js
-action_setBackground([ bgKey ])
+action_setBackground([ bgKey ])          // картинка заполняет сцену на любом соотношении экрана; поля фона fit/focus_x/focus_y и опциональный portrait_src для портретных вьюпортов (lib/layout/background-style.js, ветка dev)
 action_showTitle([ title ])              // оверлей-тайтл; переход дальше — кликом (без авто-gotoNext)
 action_showPhrase([ text ])              // делегирует showPhrasePerson с personSprite=null
 action_showPhrasePerson([ personSprite, pseudoName?, text, hideAllOther? ])  // hideAllOther по умолчанию false; говорящий всегда становится виден
@@ -348,12 +348,13 @@ resources/games/<game_id>/
 | POST | `/api/games/{gameId}/info` | название/описание игры (`config/info.json`) |
 | POST | `/api/games/{gameId}/duplicate` | дублировать игру: body `{newId,title?}` |
 | GET | `/api/games/{gameId}/archive` | скачать игру `.zip` (без `*.bak`) |
+| * | `/api/auth/{register,login,logout,me,change-password,deactivate-self,admin/users,admin/create,admin/delete,admin/set-active,admin/set-password}` | набросок аккаунтов (ветка dev): сторы в проектном `db/` (`users.json`, `games-state.json`, сессии в `db/sessions/`; web-доступ к `db/` запрещён), `password_hash`, PHP-сессия с валидацией по стору; вход — отдельная страница `/auth.html` (на главной только ссылка «Войти» и чип пользователя); админка — отдельная `/admin.html` с сайдбаром (игры, пользователи, сброс пароля), на главной админских кнопок нет (у админа — ссылка «Перейти в админку»); админ сидится из `KUSYA_ADMIN_USER`/`KUSYA_ADMIN_PASS`; владелец и активация игр — только в серверном реестре (`api/game-state.php`), не в info.json; создание игр — только вошедшим пользователям (включая админа), правка/удаление/сцены/сущности/файлы/ассеты — владельцу или админу; деактивация аккаунтов и игр (`POST /api/games/{id}/deactivate`) скрывает игры из общего списка, админскую деактивацию снимает только админ. Ассистент пока не охраняется |
 | POST | `/api/games/{gameId}/assets` | загрузка ассета (multipart): `kind=background` → `bg/<файл>` + регистрация в дескрипторе; `kind=sprite` (+`person`, `name`=эмоция) → `sprites/<person>/<emotion>.<ext>` + регистрация персонажа; `kind=template` (+`slot`=dialog/choices/sceneTitle/styles) → корень игры; `kind=script` (+`name`=id) → `scripts/<id>.js` + регистрация в `[scripts]`; `kind=misc` → `misc/<файл>`. `replace=1` — перезапись |
 | POST | `/api/games/{gameId}/scenes/{file}` | перезапись файла сцены (body `{"content": "<act текст>"}`) |
 | POST | `/api/games/{gameId}/scenes` | операции над сценами (body `{op:create,key}` / `{op:rename,from,to}` / `{op:delete,key}`): создание с пустой `[0]`, переименование ключа (+файл `<ключ>.ru.act`, реврайт `gotoScene`), удаление (запрещено для последней сцены и при входящих `gotoScene` из других сцен) |
 | POST | `/api/games/{gameId}/entities` | операции над сущностями (body `{entity:background\|person\|emotion\|script\|stat, op:create\|update\|rename\|delete, ...}`): создание персонажа/стата, правка метаданных, переименование с авто-реврайтом ссылок в сценах и скриптах, удаление с проверкой использования (409 со списком мест) |
 | POST | `/api/games/{gameId}/files` | файловый менеджер (body `{op:list\|read\|save\|delete\|rename, path/from/to/content}`; `op:replace` — multipart `path`+`file`, то же расширение): список с флагами protected/registered/editable, чтение/запись текста (капы 256 КБ/1 МБ, descriptor.toml на запись запрещён), удаление с блокировками (защищённые шаблоны/стили, используемые сущности/пути), переименование с каскадом в descriptor и литеральные пути скриптов |
-| * | `/api/games/{gameId}/assistant/...` | ИИ-ассистент: `GET session`, `POST runs`, `GET runs/{runId}`, `GET runs/{runId}/events?after=<offset>`, `POST runs/{runId}/stop`, `POST runs/{runId}/rollback` (см. «ИИ-ассистент создания игр») |
+| * | `/api/games/{gameId}/assistant/...` | ИИ-ассистент: `GET session`, `POST runs`, `GET runs/{runId}`, `GET runs/{runId}/events?after=<offset>`, `POST runs/{runId}/stop`, `POST runs/{runId}/rollback` (см. «ИИ-ассистент создания игр»); на dev-ветке требуется вход владельца игры или админа |
 
 Правила write-эндпоинта (dev-only, без auth): перезаписываются только **существующие** файлы `resources/games/<gameId>/scenes/*.act`; `basename` + `realpath` против path traversal; атомарная запись (tmp+rename) с одноразовым бэкапом `<file>.bak`.
 
