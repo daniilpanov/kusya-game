@@ -7,10 +7,12 @@ import { Utils } from '#/utils.js';
 // already running assistant process for the new game, if any).
 
 export class EditorAssistant {
-    constructor({ getGameId, hasUnsavedChanges, onFilesChanged }) {
+    constructor({ getGameId, hasUnsavedChanges, onFilesChanged, canRun }) {
         this.getGameId = getGameId;
         this.hasUnsavedChanges = hasUnsavedChanges ?? (() => false);
         this.onFilesChanged = onFilesChanged ?? (async () => {});
+        // Runs edit the sketch only, which needs a dev version first.
+        this.canRun = canRun ?? (() => true);
 
         this.gameId = null;
         this.runId = null;
@@ -385,6 +387,18 @@ export class EditorAssistant {
         if (run?.snapshot === 'full')
             this.$rollbackBtn?.classList.remove('hidden');
 
+        // A successful run edited the sketch: offer to play the result.
+        if (status !== 'failed' && status !== 'stopped' && this.gameId) {
+            const line = this.appendMessage('assistant-msg-system', '');
+            line.append('Результат работы ассистента — в скетч-версии: ');
+            const link = document.createElement('a');
+            link.href = `/game/${encodeURIComponent(this.gameId)}/sketch`;
+            link.target = '_blank';
+            link.rel = 'noopener';
+            link.textContent = 'Посмотреть результат';
+            line.appendChild(link);
+        }
+
         // Files on disk may have changed under the editor: reload them.
         await this.notifyFilesChanged();
     }
@@ -462,12 +476,18 @@ export class EditorAssistant {
     }
 
     updateButtons() {
-        if (this.$sendBtn)
-            this.$sendBtn.disabled = this.running || !this.gameId;
+        const noDev = !!this.gameId && !this.canRun();
+        const noDevHint = 'Сначала начните создавать новую версию игры';
+        if (this.$sendBtn) {
+            this.$sendBtn.disabled = this.running || !this.gameId || noDev;
+            this.$sendBtn.title = noDev ? noDevHint : '';
+        }
         this.$stopBtn?.classList.toggle('hidden', !this.running);
         this.$input?.toggleAttribute('disabled', this.running || !this.gameId);
         this.$webToggle?.toggleAttribute('disabled', this.running || !this.gameId);
-        this.$attachBtn?.toggleAttribute('disabled', this.running || !this.gameId);
+        this.$attachBtn?.toggleAttribute('disabled', this.running || !this.gameId || noDev);
+        if (this.$attachBtn)
+            this.$attachBtn.title = noDev ? noDevHint : '';
         this.$toggleBtn?.classList.toggle('assistant-running', this.running);
         if (this.blocked)
             this.$panel?.querySelectorAll('button, input, select, textarea').forEach(el => { el.disabled = true; });
