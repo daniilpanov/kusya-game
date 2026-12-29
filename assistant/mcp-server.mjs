@@ -183,6 +183,17 @@ function descriptorSchemaErrors(descriptor) {
                 : `backgrounds.${id} requires "src" (bg file path)`);
         if (bg.position !== undefined && bg.position !== 'static' && bg.position !== 'scroll-x')
             errors.push(`backgrounds.${id}.position must be "static" or "scroll-x"`);
+        if (bg.fit !== undefined && bg.fit !== 'cover' && bg.fit !== 'contain')
+            errors.push(`backgrounds.${id}.fit must be "cover" or "contain"`);
+        for (const key of ['focus_x', 'focus_y']) {
+            if (bg[key] === undefined)
+                continue;
+            const n = Number(bg[key]);
+            if (!Number.isFinite(n) || n < 0 || n > 1)
+                errors.push(`backgrounds.${id}.${key} must be a number from 0 to 1`);
+        }
+        if (bg.portrait_src !== undefined && (typeof bg.portrait_src !== 'string' || !bg.portrait_src))
+            errors.push(`backgrounds.${id}.portrait_src must be a file path string`);
     }
     for (const [id, stat] of Object.entries(descriptor.stats ?? {})) {
         if (!isObject(stat))
@@ -364,8 +375,10 @@ function validateGame(root) {
             for (const file of Object.values(scene))
                 addRef(file, `scenes.${sceneKey}`);
     }
-    for (const [id, bg] of Object.entries(descriptor.backgrounds ?? {}))
+    for (const [id, bg] of Object.entries(descriptor.backgrounds ?? {})) {
         addRef(bg?.src, `backgrounds.${id}`);
+        addRef(bg?.portrait_src, `backgrounds.${id}.portrait_src`);
+    }
     for (const [personId, person] of Object.entries(descriptor.persons ?? {}))
         for (const file of Object.values(person?.sprites ?? {}))
             addRef(file, `persons.${personId}.sprites`);

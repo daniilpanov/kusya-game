@@ -32,11 +32,13 @@
 }
 
 .scene-background > img {
-    min-width: 100%;
-    min-height: 100%;
-    width: auto;
-    height: auto;
-    resize: both;
+    display: block;
+    width: 100%;
+    height: 100%;
+    /* Fill the scene on any aspect ratio; per-background fit/focus from
+       the descriptor overrides these via inline style. */
+    object-fit: cover;
+    object-position: center;
 }
 
 /* Embedded-script layer: above the background, under the persons.

@@ -52,9 +52,13 @@ export class ResourceManager {
         this._fetchText = fetchTextFn ?? (async url => (await Utils.fetch(url)).text());
 
         this._backgrounds = new Map();
-        for (const [id, bg] of Object.entries(descriptor.backgrounds ?? {}))
+        this._backgroundPortraits = new Map();
+        for (const [id, bg] of Object.entries(descriptor.backgrounds ?? {})) {
             if (typeof bg?.src === 'string')
                 this._backgrounds.set(id, bg.src);
+            if (typeof bg?.portrait_src === 'string')
+                this._backgroundPortraits.set(id, bg.portrait_src);
+        }
 
         this._persons = new Map();
         for (const [id, person] of Object.entries(descriptor.persons ?? {})) {
@@ -176,11 +180,11 @@ export class ResourceManager {
 
     // --- ById (descriptor resolution, then the ByPath loaders) ---
 
-    backgroundPathById(id) {
+    backgroundPathById(id, portrait = false) {
         const path = this._backgrounds.get(String(id));
         if (!path)
             throw new Error(`Background "${id}" not found`);
-        return path;
+        return portrait ? this._backgroundPortraits.get(String(id)) ?? path : path;
     }
 
     spritePathById(personSprite) {
@@ -217,8 +221,8 @@ export class ResourceManager {
         return path;
     }
 
-    backgroundUrlById(id) {
-        return this.url(this.backgroundPathById(id));
+    backgroundUrlById(id, portrait = false) {
+        return this.url(this.backgroundPathById(id, portrait));
     }
 
     spriteUrlById(personSprite) {
@@ -237,9 +241,9 @@ export class ResourceManager {
         return this.url(this.templatePathById(slot));
     }
 
-    urlById(kind, id) {
+    urlById(kind, id, portrait = false) {
         switch (kind) {
-            case 'background': return this.backgroundUrlById(id);
+            case 'background': return this.backgroundUrlById(id, portrait);
             case 'sprite': return this.spriteUrlById(id);
             case 'script': return this.scriptUrlById(id);
             case 'scene': return this.sceneUrlById(id);
@@ -249,9 +253,10 @@ export class ResourceManager {
     }
 
     loadImageById(ref, options = {}) {
+        const { portrait = false, ...rest } = options;
         const text = String(ref);
-        const path = text.includes('.') ? this.spritePathById(text) : this.backgroundPathById(text);
-        return this.loadImageByPath(path, options);
+        const path = text.includes('.') ? this.spritePathById(text) : this.backgroundPathById(text, portrait);
+        return this.loadImageByPath(path, rest);
     }
 
     loadScriptModuleById(id) {

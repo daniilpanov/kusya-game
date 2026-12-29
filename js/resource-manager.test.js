@@ -2,7 +2,7 @@ import { strict as assert } from 'assert';
 import { ResourceManager, normalizeAssetPath } from '#/resource-manager.js';
 
 const descriptor = {
-    backgrounds: { 1: { src: 'bg/bg1.png' }, 2: { src: 'bg/bg2.png' } },
+    backgrounds: { 1: { src: 'bg/bg1.png' }, 2: { src: 'bg/bg2.png', portrait_src: 'bg/bg2-portrait.png' } },
     persons: {
         vi: { name: 'Vi', sprites: { default: 'sprites/vi/def.png', smile: 'sprites/vi/smile.png' } },
     },
@@ -85,6 +85,9 @@ const makeManager = (overrides = {}) => {
 
     // URL resolvers
     assert.equal(manager.backgroundUrlById('2'), 'resources/games/game_1_demo/bg/bg2.png');
+    assert.equal(manager.backgroundUrlById('2', true), 'resources/games/game_1_demo/bg/bg2-portrait.png');
+    assert.equal(manager.backgroundUrlById('1', true), 'resources/games/game_1_demo/bg/bg1.png');
+    assert.equal(manager.urlById('background', '2', true), 'resources/games/game_1_demo/bg/bg2-portrait.png');
     assert.equal(manager.spriteUrlById('vi.default'), 'resources/games/game_1_demo/sprites/vi/def.png');
     assert.equal(manager.scriptUrlById('clicker'), 'resources/games/game_1_demo/scripts/clicker.js');
     assert.equal(manager.sceneUrlById('2'), 'resources/games/game_1_demo/scenes/2.ru.act');

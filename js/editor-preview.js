@@ -97,12 +97,14 @@ export async function createStagePreview(context, { width = 560 } = {}) {
     const stage = {
         root,
 
-        setBackground(url) {
+        setBackground(url, style) {
             background.innerHTML = '';
             if (!url)
                 return;
             const img = document.createElement('img');
             img.src = url;
+            if (style)
+                Object.assign(img.style, style);
             background.appendChild(img);
         },
 
@@ -226,7 +228,8 @@ export async function createStagePreview(context, { width = 560 } = {}) {
             const snapshot = state ?? {};
             const resolvers = resolve ?? {};
 
-            this.setBackground(resolvers.backgroundUrl?.(snapshot.background) ?? null);
+            this.setBackground(resolvers.backgroundUrl?.(snapshot.background) ?? null,
+                resolvers.backgroundStyle?.(snapshot.background));
 
             this.showPersons(Object.entries(snapshot.persons ?? {}).map(([personId, person]) => {
                 const spriteId = person?.spriteId ?? 'default';
