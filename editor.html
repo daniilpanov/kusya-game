@@ -53,6 +53,18 @@
         </div>
     </header>
 
+    <div id="editorNoDevBanner" class="editor-nodev-banner hidden">
+        <span>У этой игры ещё нет дев-версии. Правки пишутся в рабочую копию, поэтому сначала начните новую версию — это копия опубликованной игры.</span>
+        <button id="startDevBtn" type="button">Начать создавать новую версию</button>
+    </div>
+
+    <div id="versionActionsBar" class="version-actions-bar hidden">
+        <span id="versionTierLabel" class="version-tier-label"></span>
+        <span id="versionButtons" class="version-buttons"></span>
+        <a id="versionPlayDevLink" class="version-play-link hidden" href="/" target="_blank" rel="noopener">▶ Дев</a>
+        <a id="versionPlaySketchLink" class="version-play-link hidden" href="/" target="_blank" rel="noopener">▶ Скетч</a>
+    </div>
+
     <div id="statusBar" class="status-bar hidden"></div>
 
     <div id="stageWrap" class="stage-wrap hidden">
