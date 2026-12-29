@@ -439,8 +439,12 @@ export class ScenesEditor {
                 let input;
                 if (field.type === 'select') {
                     input = document.createElement('select');
-                    for (const opt of field.options ?? [])
-                        input.appendChild(new Option(opt.label, opt.value));
+                    for (const opt of field.options ?? []) {
+                        const option = new Option(opt.label, opt.value);
+                        if (opt.disabled)
+                            option.disabled = true;
+                        input.appendChild(option);
+                    }
                     input.value = field.value ?? '';
                 } else if (field.type === 'textarea') {
                     input = document.createElement('textarea');
@@ -583,18 +587,46 @@ export class ScenesEditor {
             return;
         const lang = this.game.langs?.[0] ?? 'RU';
         const info = this.game[lang] ?? {};
+        const hasDev = !!this.game.tiers?.dev;
         const values = await this.openFormModal('Описание игры', [
             { name: 'title', label: 'Название', value: info.name ?? '' },
             { name: 'description', label: 'Описание', type: 'textarea', value: info.description ?? '' },
+            {
+                name: 'target', label: 'Куда сохранить', type: 'select', value: hasDev ? 'dev' : 'prod',
+                options: [
+                    { value: 'dev', label: 'В дев-версию (на главной — после публикации)', disabled: !hasDev },
+                    { value: 'prod', label: 'Сразу в опубликованную версию' },
+                ],
+                hint: hasDev ? undefined : 'Дев-версии ещё нет — сначала начните создавать новую версию',
+            },
+            {
+                name: 'prodWarning', label: '⚠ Внимание', type: 'textarea', readonly: true, rows: 2,
+                value: 'Название и описание на главной странице изменятся немедленно, до публикации новой версии.',
+                showWhen: { field: 'target', values: ['prod'] },
+            },
         ], 'Сохранить');
         if (!values)
             return;
+        const target = values.target === 'dev' && hasDev ? 'dev' : 'prod';
+        if (target === 'prod' && !(await confirmDialog({
+            title: 'Сохранить сразу в опубликованную версию?',
+            text: 'Название и описание на главной странице изменятся немедленно, до публикации новой версии.',
+            confirmLabel: 'Сохранить в прод',
+            danger: true,
+        })))
+            return;
         await Utils.fetchJSON(`/api/games/${this.currentGameId()}/info`, {
             method: 'POST',
-            body: { title: values.title, description: values.description },
+            body: { title: values.title, description: values.description, target },
         });
         await this.loadGames(this.game.resource);
-        this.setStatus('Описание игры обновлено', 'success');
+        // Saving to dev may have created a sketch: refresh the local game
+        // object (and the version bar) without reloading the scene.
+        this.game = this.games.find(game => game.resource === this.game.resource) ?? this.game;
+        this.updateVersionUi();
+        this.setStatus(target === 'prod'
+            ? 'Описание обновлено в опубликованной версии'
+            : 'Описание обновлено в дев-версии (на главной появится после публикации)', 'success');
     }
 
     async duplicateGameFlow() {
