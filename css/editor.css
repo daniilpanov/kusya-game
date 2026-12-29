@@ -58,6 +58,88 @@
     border: 1px solid #e8a8a8;
 }
 
+/* Version tiers: no-dev banner + promotion bar */
+.editor-nodev-banner {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    flex-wrap: wrap;
+    padding: 12px 16px;
+    margin-bottom: 12px;
+    border-radius: 8px;
+    background: #fff4e0;
+    color: #7a5200;
+    border: 1px solid #f0d48a;
+}
+
+.editor-nodev-banner.hidden {
+    display: none;
+}
+
+.editor-nodev-banner button {
+    padding: 8px 14px;
+    border: 1px solid #c3cad4;
+    border-radius: 8px;
+    background: #fff;
+    cursor: pointer;
+    font: inherit;
+    font-weight: 600;
+}
+
+.editor-nodev-banner button:disabled {
+    opacity: 0.5;
+    cursor: not-allowed;
+}
+
+.version-actions-bar {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    flex-wrap: wrap;
+    padding: 8px 12px;
+    margin-bottom: 12px;
+    border: 1px solid #d0d4da;
+    border-radius: 8px;
+    background: #f8f9fb;
+}
+
+.version-actions-bar.hidden {
+    display: none;
+}
+
+.version-tier-label {
+    font-size: 13px;
+    color: #344054;
+    font-weight: 600;
+}
+
+.version-buttons {
+    display: flex;
+    gap: 6px;
+    flex-wrap: wrap;
+}
+
+.version-buttons .game-version-btn {
+    flex: 0 0 auto;
+    padding: 6px 10px;
+}
+
+.version-buttons .game-version-btn:disabled {
+    opacity: 0.45;
+    cursor: not-allowed;
+}
+
+.version-play-link {
+    font-size: 13px;
+    color: #175cd3;
+    text-decoration: none;
+    font-weight: 600;
+}
+
+.version-play-link.hidden {
+    display: none;
+}
+
 .icon-btn {
     border: none;
     background: transparent;

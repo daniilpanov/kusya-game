@@ -260,7 +260,6 @@
 }
 
 /* Version tiers on the game card (owner/admin only) */
-/* Sketch (dev branch): version tiers on the game card (owner/admin only) */
 .game-tiers {
     display: flex;
     gap: 6px;
