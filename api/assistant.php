@@ -631,13 +631,24 @@ function assistantPreflight(string $configDir): void
         throw new Exception("OpenCode binary \"$bin\" not found in PATH (set KUSYA_OPENCODE_BIN)", 500);
 
     $dataDir = assistantStateDir() . DIRECTORY_SEPARATOR . 'opencode-data';
+    // stderr goes to a log file (not /dev/null): preflight failures must
+    // be diagnosable from the panel message and the server log.
+    $stderrPath = $configDir . DIRECTORY_SEPARATOR . 'preflight-stderr.log';
     $cmd = 'XDG_CONFIG_HOME=' . escapeshellarg($configDir)
         . ' XDG_DATA_HOME=' . escapeshellarg($dataDir)
         . ' timeout 30 ' . escapeshellarg($bin)
-        . ' debug agents --standalone 2>/dev/null';
+        . ' debug agents --standalone 2>' . escapeshellarg($stderrPath);
     $output = shell_exec($cmd);
-    if ($output === null || !str_contains($output, '"kusya-assistant"'))
-        throw new Exception('OpenCode agent "kusya-assistant" is not available in this environment (check the opencode binary and its config directory)', 500);
+    if ($output === null || !str_contains($output, '"kusya-assistant"')) {
+        $stderrTail = '';
+        if (is_file($stderrPath)) {
+            $stderrTail = trim(substr((string) file_get_contents($stderrPath), -1500));
+            if ($stderrTail !== '')
+                error_log('assistant preflight stderr: ' . $stderrTail);
+        }
+        throw new Exception('OpenCode agent "kusya-assistant" is not available in this environment (check the opencode binary and its config directory)'
+            . ($stderrTail !== '' ? ' stderr: ' . $stderrTail : ''), 500);
+    }
 }
 
 // --- Endpoints ----------------------------------------------------------------
