@@ -210,7 +210,7 @@ $('adminLogoutBtn')?.addEventListener('click', async () => {
     try {
         await Utils.fetchJSON('/api/auth/logout', { method: 'POST' });
     } catch { /* already logged out */ }
-    location.href = '/auth.html?next=/admin.html';
+    location.href = '/auth?next=/admin';
 });
 
 try {
