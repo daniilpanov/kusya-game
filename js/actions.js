@@ -1,3 +1,5 @@
+import { backgroundStyle } from '#/lib/layout/background-style.js';
+
 const validateCoordinates = (x, y) => {
     x = Number.parseFloat(x);
     y = Number.parseFloat(y);
@@ -49,6 +51,7 @@ export const createHandlersMap = () => ({
             throw new Error(`Background "${bgKey}" not found`);
 
         this.bgWrapper.innerHTML = "";
+        Object.assign(background.img.style ??= {}, backgroundStyle(background));
         this.bgWrapper.appendChild(background.img);
     },
     action_if([ condition, target ]) {
