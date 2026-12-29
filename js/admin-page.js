@@ -217,10 +217,9 @@ try {
     const me = await Utils.fetchJSON('/api/auth/me');
     authUser = me.user ?? null;
     if (!authUser || me.role !== 'admin') {
-        $('adminGateText').textContent = authUser
-            ? 'Доступ только для администратора.'
-            : 'Войдите как администратор.';
-        $('adminGate').classList.remove('hidden');
+        // Non-admins (and anonymous visitors) get the 404 page, as if
+        // this page did not exist.
+        location.replace('/404');
     } else {
         $('adminWho').textContent = `Вы: ${authUser}`;
         $('adminLayout').classList.remove('hidden');
@@ -229,6 +228,5 @@ try {
         setSection('games');
     }
 } catch (error) {
-    $('adminGateText').textContent = 'Неизвестная ошибка, попробуйте позже';
-    $('adminGate').classList.remove('hidden');
+    location.replace('/404');
 }

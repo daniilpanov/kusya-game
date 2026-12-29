@@ -18,17 +18,29 @@ $cleanRoutes = [
     '/admin' => 'admin.html',
     '/editor' => 'editor.html',
     '/viewport' => 'viewport.html',
+    '/404' => '404.html',
 ];
 $cleanPath = rtrim($uri, '/') ?: '/';
 if (isset($cleanRoutes[$cleanPath])) {
+    if ($cleanPath === '/404')
+        http_response_code(404);
     header('Content-Type: text/html; charset=utf-8');
     readfile(__DIR__ . DIRECTORY_SEPARATOR . $cleanRoutes[$cleanPath]);
     exit;
 }
+$serve404 = static function (): void {
+    http_response_code(404);
+    header('Content-Type: text/html; charset=utf-8');
+    readfile(__DIR__ . DIRECTORY_SEPARATOR . '404.html');
+    exit;
+};
 
 // Per-game play URL: /game/<id> serves the player page; game.html
-// derives the resource paths from the pathname.
-if (preg_match('#^/game/[^/]+$#', $cleanPath)) {
+// derives the resource paths from the pathname. Unknown ids are 404.
+if (preg_match('#^/game/([^/]+)$#', $cleanPath, $gameMatch)) {
+    $gameDir = __DIR__ . DIRECTORY_SEPARATOR . 'resources' . DIRECTORY_SEPARATOR . 'games' . DIRECTORY_SEPARATOR . $gameMatch[1];
+    if (!is_dir($gameDir) || !is_file($gameDir . DIRECTORY_SEPARATOR . 'config' . DIRECTORY_SEPARATOR . 'info.json'))
+        $serve404();
     header('Content-Type: text/html; charset=utf-8');
     readfile(__DIR__ . DIRECTORY_SEPARATOR . 'game.html');
     exit;
@@ -45,5 +57,11 @@ elseif (preg_match('#^/api/games/([^/]+)/assistant(/.*)?$#', $uri))
     require __DIR__ . '/api/assistant.php';
 elseif (preg_match('#^/api/auth(?:/[^/]+(?:/[^/]+)?)?/?$#', $uri))
     require __DIR__ . '/api/auth.php';
-else
+else {
+    // Genuinely unknown paths get the 404 page (existing files and
+    // directories fall through to the built-in server as before).
+    $candidate = __DIR__ . $uri;
+    if (!is_file($candidate) && !is_dir($candidate))
+        $serve404();
     return false; // serve the requested static file as-is
+}
