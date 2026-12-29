@@ -11,14 +11,28 @@ services:
       # the admin account is seeded from these on first auth request.
       KUSYA_ADMIN_USER: ${KUSYA_ADMIN_USER:-}
       KUSYA_ADMIN_PASS: ${KUSYA_ADMIN_PASS:-}
+      # Assistant state (sessions, runs, snapshots) persists in the
+      # project db/ tree instead of the container's ephemeral /tmp.
+      KUSYA_ASSISTANT_STATE: /var/www/html/db/assistant-state
     volumes:
-      - "./:/var/www/html:ro"
-      # Writable subtrees over the read-only root mount: runtime state
-      # (db/) and user games must be writable by www-data. On the host,
-      # make them group/world-writable for the container (dev only):
+      # Only what the container serves: code read-only, plus the two
+      # writable trees (runtime state in db/, user games). On the host,
+      # make them writable for the container's www-data (dev only):
       #   chmod -R a+rwX db resources/games
+      - "./api:/var/www/html/api:ro"
+      - "./assistant:/var/www/html/assistant:ro"
+      - "./css:/var/www/html/css:ro"
+      - "./js:/var/www/html/js:ro"
       - "./db:/var/www/html/db"
       - "./resources/games:/var/www/html/resources/games"
+      - "./index.html:/var/www/html/index.html:ro"
+      - "./game.html:/var/www/html/game.html:ro"
+      - "./editor.html:/var/www/html/editor.html:ro"
+      - "./auth.html:/var/www/html/auth.html:ro"
+      - "./admin.html:/var/www/html/admin.html:ro"
+      - "./viewport.html:/var/www/html/viewport.html:ro"
+      - "./.htaccess:/var/www/html/.htaccess:ro"
+      - "./.user.ini:/var/www/html/.user.ini:ro"
       - "./apache/000-default.conf:/etc/apache2/sites-available/000-default.conf:ro"
     networks:
       - novel-network

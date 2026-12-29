@@ -1,8 +1,21 @@
 FROM php:8.2-apache
 
-RUN apt-get update && apt-get install -y --no-install-recommends libzip-dev \
+RUN apt-get update && apt-get install -y --no-install-recommends libzip-dev ca-certificates curl \
     && docker-php-ext-install pdo pdo_mysql zip \
     && rm -rf /var/lib/apt/lists/*
+
+# Node.js for the assistant MCP server (assistant/mcp-server.mjs is spawned
+# by OpenCode runs), copied from the official node image.
+COPY --from=node:22-bookworm-slim /usr/local/bin/node /usr/local/bin/node
+COPY --from=node:22-bookworm-slim /usr/local/lib/node_modules /usr/local/lib/node_modules
+
+# OpenCode CLI v2 via npm (its postinstall fetches the platform binary).
+# Installed "blind": correctness is only checked by the build-time
+# `opencode --version` below, not at authoring time.
+RUN ln -s /usr/local/lib/node_modules/npm/bin/npm-cli.js /usr/local/bin/npm \
+    && npm install -g opencode-ai@2 \
+    && opencode --version
+
 RUN a2enmod rewrite headers
 
 COPY config/php.ini /usr/local/etc/php/conf.d/custom.ini
