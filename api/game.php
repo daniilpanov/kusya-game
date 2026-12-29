@@ -1,6 +1,8 @@
 <?php
 require_once __DIR__ . '/descriptor.php';
 require_once __DIR__ . '/act-scan.php';
+require_once __DIR__ . '/auth.php';
+require_once __DIR__ . '/game-state.php';
 
 if ($_SERVER['REQUEST_METHOD'] === 'OPTIONS') {
     http_response_code(200);
@@ -44,6 +46,10 @@ try {
         case 'files':
             requireMethod('POST');
             filesOp($gameId);
+            break;
+        case 'deactivate':
+            requireMethod('POST');
+            setGameActive($gameId);
             break;
         default:
             throw new Exception('Not found', 404);
@@ -89,7 +95,8 @@ function gameListItem(string $gameId): array
     ), true);
     if (!is_array($info))
         $info = [];
-    return $info + [
+    unset($info['owner'], $info['active'], $info['deactivatedBy'], $info['deactivatedByName']);
+    return $info + gameStatePublicFields($gameId) + [
         'resource' => '/resources/games/' . $gameId,
         'descriptor' => '/resources/games/' . $gameId . '/config/descriptor.toml',
     ];
@@ -129,6 +136,7 @@ function updateGameInfo(string $gameId): void
     $info = json_decode(file_get_contents($infoPath), true);
     if (!is_array($info))
         throw new Exception('Invalid info.json', 500);
+    gameStateRequireManager($gameId);
 
     $lang = $info['langs'][0] ?? 'RU';
     if (!isset($info[$lang]) || !is_array($info[$lang]))
@@ -148,9 +156,43 @@ function updateGameInfo(string $gameId): void
     echo json_encode(['success' => true, 'game' => gameListItem($gameId)]);
 }
 
+// Deactivate/reactivate a game (sketch): owner or admin only. The
+// deactivatedBy marker distinguishes admin action from the owner's own
+// for the notification shown to the owner in the games list.
+function setGameActive(string $gameId): void
+{
+    requireGameDir($gameId);
+    $payload = readJsonBody();
+    if (!isset($payload['active']) || !is_bool($payload['active']))
+        throw new Exception('active должно быть true или false', 400);
+
+    // Activation state lives only in the server-side registry (db/);
+    // anything written into the game folder is untrusted content.
+    gameStateRequireManager($gameId);
+    $me = authCurrentUser();
+    $isAdmin = authCurrentRole() === 'admin';
+    $entry = gameStateEntry($gameId);
+    $currentlyActive = ($entry['active'] ?? true) !== false;
+
+    if ($payload['active']) {
+        if (!$currentlyActive && ($entry['deactivatedBy'] ?? null) === 'admin' && !$isAdmin)
+            throw new Exception('Игру, деактивированную администратором, может активировать только администратор', 403);
+        gameStateSetActive($gameId, true, null, null);
+    } else {
+        if (!$currentlyActive && ($entry['deactivatedBy'] ?? null) === 'admin' && !$isAdmin)
+            throw new Exception('Игра уже деактивирована администратором', 403);
+        // An admin (re-)deactivation always stamps the admin as actor.
+        $actorKind = $isAdmin ? 'admin' : 'owner';
+        gameStateSetActive($gameId, false, $actorKind, $me);
+    }
+
+    echo json_encode(['success' => true, 'game' => gameListItem($gameId)]);
+}
+
 function duplicateGame(string $gameId): void
 {
     $dir = requireGameDir($gameId);
+    $currentUser = authRequireGameCreator();
     $payload = readJsonBody();
 
     $newId = trim((string) ($payload['newId'] ?? ''));
@@ -173,6 +215,7 @@ function duplicateGame(string $gameId): void
             $info[$lang]['name'] = $title;
         elseif (isset($info[$lang]['name']))
             $info[$lang]['name'] .= ' (копия)';
+        unset($info['owner'], $info['active'], $info['deactivatedBy'], $info['deactivatedByName']);
         atomicWrite($infoPath, json_encode($info, JSON_PRETTY_PRINT | JSON_UNESCAPED_UNICODE) . "\n");
     }
 
@@ -180,6 +223,7 @@ function duplicateGame(string $gameId): void
         removeTree($stagingDir);
         throw new Exception('Failed to create duplicate game', 500);
     }
+    gameStateRegisterOwner($newId, $currentUser);
 
     echo json_encode(['success' => true, 'game' => gameListItem($newId)]);
 }
@@ -334,6 +378,7 @@ function downloadTemplates(string $gameId): void
 function uploadAsset(string $gameId): void
 {
     $dir = requireGameDir($gameId);
+    gameStateRequireManager($gameId);
 
     $kind = preg_replace('/[^a-z]/', '', strtolower((string) ($_POST['kind'] ?? '')));
     if (!in_array($kind, ['background', 'sprite', 'template', 'script', 'misc'], true))
@@ -370,8 +415,15 @@ function uploadAsset(string $gameId): void
             $bgId = sanitizeSegment((string) ($_POST['name'] ?? '')) ?: $stem;
             if ($bgId === '')
                 throw new Exception('Background id is required', 400);
+            $isPortrait = (string) ($_POST['variant'] ?? '') === 'portrait';
+            if ($isPortrait) {
+                $existing = descriptorLoad($descriptorPath);
+                $idx = descriptorSectionIndex($existing, ['backgrounds', $bgId]);
+                if ($idx === null || empty($existing[$idx]['kv']['src']))
+                    throw new Exception("Портретная версия требует существующий фон \"$bgId\" (сначала загрузите обычный)", 400);
+            }
             $relPath = 'bg/' . $safeFilename;
-            $registered = ['background' => $bgId];
+            $registered = ['background' => $bgId, 'portrait' => $isPortrait];
             break;
 
         case 'sprite':
@@ -441,10 +493,14 @@ function uploadAsset(string $gameId): void
 
     if ($kind === 'background') {
         $sections = descriptorLoad($descriptorPath);
-        descriptorSetValue($sections, ['backgrounds', $registered['background']], 'src', $relPath);
-        if (descriptorSectionIndex($sections, ['backgrounds', $registered['background']]) !== null
-            && !isset($sections[descriptorSectionIndex($sections, ['backgrounds', $registered['background']])]['kv']['position']))
-            descriptorSetValue($sections, ['backgrounds', $registered['background']], 'position', 'static');
+        if (!empty($registered['portrait'])) {
+            descriptorSetValue($sections, ['backgrounds', $registered['background']], 'portrait_src', $relPath);
+        } else {
+            descriptorSetValue($sections, ['backgrounds', $registered['background']], 'src', $relPath);
+            if (descriptorSectionIndex($sections, ['backgrounds', $registered['background']]) !== null
+                && !isset($sections[descriptorSectionIndex($sections, ['backgrounds', $registered['background']])]['kv']['position']))
+                descriptorSetValue($sections, ['backgrounds', $registered['background']], 'position', 'static');
+        }
         descriptorSave($descriptorPath, $sections);
     } elseif ($kind === 'sprite') {
         $sections = descriptorLoad($descriptorPath);
@@ -517,6 +573,7 @@ function entityReplaceScripts(string $dir, array $rules): void
 function entityOp(string $gameId): void
 {
     $dir = requireGameDir($gameId);
+    gameStateRequireManager($gameId);
     $payload = readJsonBody();
     $entity = (string) ($payload['entity'] ?? '');
     $op = (string) ($payload['op'] ?? '');
@@ -826,6 +883,8 @@ function filesRegisteredMap(array $sections): array
             }
         } elseif (count($path) === 2 && $path[0] === 'backgrounds' && isset($kv['src'])) {
             $map[(string) $kv['src']] = ['label' => 'background:' . $path[1], 'usageKeys' => ['background:' . $path[1]]];
+            if (!empty($kv['portrait_src']))
+                $map[(string) $kv['portrait_src']] = ['label' => 'background-portrait:' . $path[1], 'usageKeys' => []];
         } elseif (count($path) === 3 && $path[0] === 'persons' && $path[2] === 'sprites') {
             foreach ($kv as $emotion => $rel)
                 $map[(string) $rel] = ['label' => 'sprite:' . $path[1] . '.' . $emotion,
@@ -874,6 +933,7 @@ function filesListTarget(string $abs): array
 function filesOp(string $gameId): void
 {
     $dir = requireGameDir($gameId);
+    gameStateRequireManager($gameId);
     $payload = isset($_POST['op']) ? $_POST : readJsonBody();
     $op = (string) ($payload['op'] ?? '');
     $descriptorPath = $dir . DIRECTORY_SEPARATOR . 'config' . DIRECTORY_SEPARATOR . 'descriptor.toml';
@@ -1034,6 +1094,8 @@ function filesOp(string $gameId): void
             $parts = explode(':', $info['label'], 2);
             if ($parts[0] === 'background')
                 $unregister = descriptorRemoveSection($sections, ['backgrounds', $parts[1]]) || $unregister;
+            elseif ($parts[0] === 'background-portrait')
+                $unregister = descriptorRemoveKey($sections, ['backgrounds', $parts[1]], 'portrait_src') || $unregister;
             elseif ($parts[0] === 'scene')
                 $unregister = descriptorRemoveSection($sections, ['scenes', $parts[1]]) || $unregister;
             elseif ($parts[0] === 'script')
