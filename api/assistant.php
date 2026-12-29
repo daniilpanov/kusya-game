@@ -23,6 +23,7 @@
 
 require_once __DIR__ . '/auth.php';
 require_once __DIR__ . '/game-state.php';
+require_once __DIR__ . '/game-versions.php';
 
 header('Content-Type: application/json');
 
@@ -1005,7 +1006,8 @@ function assistantModeInstruction(string $mode): string
 // .docx (extracted to misc/source.md + misc/imported/ + manifest).
 function importAssistantSource(string $gameId): void
 {
-    $gameDirAbs = requireGameDir($gameId);
+    requireGameDir($gameId);
+    $gameDirAbs = ensureSketchDir($gameId);
     if (empty($_FILES['file']) || !is_array($_FILES['file']) || ($_FILES['file']['error'] ?? UPLOAD_ERR_NO_FILE) !== UPLOAD_ERR_OK)
         throw new Exception('File upload failed', 400);
 
@@ -1170,7 +1172,10 @@ function importAssistantDocx(string $gameDirAbs, string $miscDir, string $tmp, i
 
 function createAssistantRun(string $gameId): void
 {
-    $gameDirAbs = requireGameDir($gameId);
+    requireGameDir($gameId);
+    // The assistant edits the sketch only: dev/prod stay untouched until
+    // the author confirms (sketch -> dev) and publishes (dev -> prod).
+    $gameDirAbs = ensureSketchDir($gameId);
     $payload = readJsonBody();
     $text = trim((string) ($payload['text'] ?? ''));
     $webMode = !empty($payload['web']);
@@ -1349,7 +1354,9 @@ function stopAssistantRun(string $gameId, string $runId): void
 
 function rollbackAssistantRun(string $gameId, string $runId): void
 {
-    $gameDirAbs = requireGameDir($gameId);
+    requireGameDir($gameId);
+    // Snapshots were taken from the sketch; restore goes there too.
+    $gameDirAbs = tierSketchDir($gameId);
     [$meta, $dir] = loadRun($gameId, $runId);
     $meta = refreshRunMeta($meta, $dir);
     if (($meta['status'] ?? '') === 'running')
