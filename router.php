@@ -12,6 +12,20 @@ if (preg_match('#^/db(/|$)#', $uri)) {
     exit;
 }
 
+// Clean page URLs (no .html suffix); the .html files keep working too.
+$cleanRoutes = [
+    '/auth' => 'auth.html',
+    '/admin' => 'admin.html',
+    '/editor' => 'editor.html',
+    '/viewport' => 'viewport.html',
+];
+$cleanPath = rtrim($uri, '/') ?: '/';
+if (isset($cleanRoutes[$cleanPath])) {
+    header('Content-Type: text/html; charset=utf-8');
+    readfile(__DIR__ . DIRECTORY_SEPARATOR . $cleanRoutes[$cleanPath]);
+    exit;
+}
+
 if (preg_match('#^/api/games/?$#', $uri) || preg_match('#^/api/games/[^/]+/?$#', $uri))
     require __DIR__ . '/api/games.php';
 elseif (preg_match('#^/api/games/([^/]+)/scenes/?$#', $uri)
