@@ -15,3 +15,16 @@ export function backgroundStyle(bg) {
         objectPosition: `${clamp01(bg?.focus_x, 0.5) * 100}% ${clamp01(bg?.focus_y, 0.5) * 100}%`,
     };
 }
+
+// Portrait viewports prefer the dedicated
+// portrait variant when the game provides one; otherwise the regular
+// (cover-cropped) image is used. Selection is by aspect ratio, never
+// by device/UA sniffing.
+export function isPortraitViewport() {
+    return typeof window !== 'undefined' && typeof window.matchMedia === 'function'
+        && window.matchMedia('(max-aspect-ratio: 1/1)').matches;
+}
+
+export function pickBackgroundImage(bg, portrait) {
+    return portrait && bg?.portraitImg ? bg.portraitImg : bg?.img;
+}

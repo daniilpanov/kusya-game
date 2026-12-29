@@ -1,5 +1,5 @@
 import { strict as assert } from 'assert';
-import { backgroundStyle } from '#/lib/layout/background-style.js';
+import { backgroundStyle, pickBackgroundImage } from '#/lib/layout/background-style.js';
 
 // Defaults: cover, centered.
 assert.deepEqual(backgroundStyle(null), { objectFit: 'cover', objectPosition: '50% 50%' });
@@ -17,5 +17,13 @@ assert.deepEqual(backgroundStyle({ fit: 'stretch', focus_x: '2', focus_y: '-1' }
     { objectFit: 'cover', objectPosition: '100% 0%' });
 assert.deepEqual(backgroundStyle({ focus_x: 'left', focus_y: '' }),
     { objectFit: 'cover', objectPosition: '50% 50%' });
+
+// Portrait variant selection (sketch).
+const landscapeImg = { tag: 'landscape' };
+const portraitImg = { tag: 'portrait' };
+assert.equal(pickBackgroundImage({ img: landscapeImg, portraitImg }, true), portraitImg);
+assert.equal(pickBackgroundImage({ img: landscapeImg, portraitImg }, false), landscapeImg);
+assert.equal(pickBackgroundImage({ img: landscapeImg, portraitImg: null }, true), landscapeImg);
+assert.equal(pickBackgroundImage(null, true), undefined);
 
 console.log('All background-style tests passed!');

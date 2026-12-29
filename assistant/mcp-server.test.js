@@ -441,6 +441,17 @@ try {
     });
     fs.writeFileSync(path.join(gameDir, 'config/descriptor.toml'), brokenDescriptor);
 
+    // Portrait variant referencing a missing file must be reported.
+    const missingPortrait = DESCRIPTOR.replace('position = "static"',
+        'position = "static"\nportrait_src = "bg/missing-portrait.png"');
+    fs.writeFileSync(path.join(gameDir, 'config/descriptor.toml'), missingPortrait);
+    const portraitInvalid = await rpc.tool('validate_game');
+    check('validate_game reports a missing portrait_src file', () => {
+        assert.equal(portraitInvalid.body.valid, false);
+        assert.ok(portraitInvalid.body.errors.some((e) => /missing-portrait/.test(e.file || e.message)), JSON.stringify(portraitInvalid.body.errors));
+    });
+    fs.writeFileSync(path.join(gameDir, 'config/descriptor.toml'), brokenDescriptor);
+
     const badWrite = await rpc.tool('write_file', { path: 'config/descriptor.toml', content: brokenDescriptor });
     check('write_file rejects a schema-invalid descriptor', () => {
         assert.equal(badWrite.isError, true);

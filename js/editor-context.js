@@ -27,6 +27,7 @@ export function buildEditorContext(descriptor, gameResource) {
         backgrounds: listEntries(descriptor.backgrounds).map(([id, bg]) => ({
             id,
             url: assetURL(gameResource, bg.src),
+            portraitUrl: assetURL(gameResource, bg.portrait_src),
             fit: bg.fit ?? null,
             focusX: bg.focus_x ?? null,
             focusY: bg.focus_y ?? null,

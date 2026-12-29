@@ -9,6 +9,7 @@ import { saveProgress, loadProgress, clearProgress } from '#/lib/save/progress-s
 import { ResourceManager } from '#/resource-manager.js';
 import { ScriptModuleLoader } from '#/scripts/script-module.js';
 import { ScriptRunner } from '#/scripts/script-runner.js';
+import { backgroundStyle, isPortraitViewport, pickBackgroundImage } from '#/lib/layout/background-style.js';
 
 export class Game {
     lang = "RU";
@@ -131,8 +132,11 @@ export class Game {
 
         this.templates = templates;
 
-        // Load backgrounds
-        await Utils.preloadImages(Object.values(descriptor.backgrounds).map(bg => `${this.gameResource}/${bg.src}`));
+        // Load backgrounds (regular + optional portrait variant; both are
+        // preloaded in this sketch — lazy loading is a follow-up).
+        await Utils.preloadImages(Object.values(descriptor.backgrounds)
+            .flatMap(bg => [bg.src, bg.portrait_src].filter(Boolean)
+                .map(path => `${this.gameResource}/${path}`)));
         const backgrounds = {};
 
         for (const backgroundKey in descriptor.backgrounds) {
@@ -140,12 +144,18 @@ export class Game {
             const img = Utils.imageCache[`${this.gameResource}/${bg.src}`];
             if (!img) continue;
 
+            bg.portraitImg = bg.portrait_src
+                ? Utils.imageCache[`${this.gameResource}/${bg.portrait_src}`] ?? null
+                : null;
             delete bg.src;
+            delete bg.portrait_src;
             bg.img = img;
             backgrounds[backgroundKey] = bg;
         }
 
         this.backgrounds = backgrounds;
+        this._backgroundMedia = window.matchMedia?.('(max-aspect-ratio: 1/1)');
+        this._backgroundMedia?.addEventListener?.('change', () => this._applyCurrentBackground());
 
         // Load persons
         await Promise.allSettled(
@@ -321,6 +331,20 @@ export class Game {
             sceneTitle.innerHTML = "";
     }
 
+    // Re-applies the current background, picking the portrait variant on
+    // portrait viewports (sketch: also called on aspect-ratio changes).
+    _applyCurrentBackground() {
+        const background = this.backgrounds?.[this._currentBackgroundKey];
+        if (!background)
+            return;
+        const img = pickBackgroundImage(background, isPortraitViewport());
+        if (!img)
+            return;
+        Object.assign(img.style ??= {}, backgroundStyle(background));
+        this.bgWrapper.innerHTML = "";
+        this.bgWrapper.appendChild(img);
+    }
+
     // Apply the deferred checkpoint visuals once the sprites are in the
     // DOM. Idempotent: the pending copy is cleared on first application.
     applyRestoredVisuals() {
@@ -330,8 +354,8 @@ export class Game {
         this._pendingProgressVisuals = null;
 
         if (saved.background && this.backgrounds?.[saved.background]) {
-            this.bgWrapper.innerHTML = "";
-            this.bgWrapper.appendChild(this.backgrounds[saved.background].img);
+            this._currentBackgroundKey = saved.background;
+            Game.prototype._applyCurrentBackground.call(this);
         }
 
         this.activePersons = [];
