@@ -262,6 +262,45 @@ function authDispatch(): void
             return;
         }
 
+        if ($action === 'deactivate-self') {
+            $me = authCurrentUser();
+            if ($me === null)
+                throw new Exception('Нужно войти', 401);
+            if (authCurrentRole() === 'admin')
+                throw new Exception('Администратора нельзя деактивировать', 403);
+            $data = authLoadUsers();
+            $found = authFindUser($data, $me);
+            if ($found === null)
+                throw new Exception('Пользователь не найден', 404);
+            $data['users'][$found[0]]['active'] = false;
+            $data['users'][$found[0]]['deactivatedBy'] = 'self';
+            authSaveUsers($data);
+            $_SESSION = [];
+            session_destroy();
+            echo json_encode(['success' => true, 'user' => null, 'deactivatedBy' => 'self']);
+            return;
+        }
+
+        if ($action === 'change-password') {
+            $me = authCurrentUser();
+            if ($me === null)
+                throw new Exception('Нужно войти', 401);
+            $payload = authJsonBody();
+            $currentPassword = (string) ($payload['currentPassword'] ?? '');
+            $newPassword = (string) ($payload['newPassword'] ?? '');
+            if (strlen($newPassword) < 8)
+                throw new Exception('Пароль должен быть не короче 8 символов', 400);
+            $data = authLoadUsers();
+            $found = authFindUser($data, $me);
+            if ($found === null || !password_verify($currentPassword, (string) ($found[1]['hash'] ?? '')))
+                throw new Exception('Неверный текущий пароль', 401);
+            $data['users'][$found[0]]['hash'] = password_hash($newPassword, PASSWORD_DEFAULT);
+            authSaveUsers($data);
+            session_regenerate_id(true);
+            echo json_encode(['success' => true, 'user' => $me]);
+            return;
+        }
+
         $payload = authJsonBody();
         $name = strtolower(trim((string) ($payload['name'] ?? '')));
         $password = (string) ($payload['password'] ?? '');
