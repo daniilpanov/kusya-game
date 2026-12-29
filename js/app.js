@@ -10,6 +10,7 @@ export class NovelPlatformApp {
         this.isLoading = false;
         this.authUser = null;
         this.authRole = null;
+        this.onlyMine = false;
     }
 
     async init() {
@@ -36,8 +37,13 @@ export class NovelPlatformApp {
             } catch { /* already logged out */ }
             this.authUser = null;
             this.authRole = null;
+            this.onlyMine = false;
             this.renderAuth();
             await this.loadGames();
+            this.renderGames();
+        });
+        document.getElementById('onlyMine')?.addEventListener('change', event => {
+            this.onlyMine = !!event.target.checked;
             this.renderGames();
         });
     }
@@ -77,6 +83,9 @@ export class NovelPlatformApp {
         const nameEl = document.getElementById('authUserName');
         if (nameEl)
             nameEl.textContent = this.authUser ? `Вы: ${this.authUser}` : '';
+        const onlyMine = document.getElementById('onlyMine');
+        if (onlyMine)
+            onlyMine.checked = this.onlyMine;
         // The standard editor entry point exists only for signed-in users.
         document.getElementById('editorBtn')?.classList.toggle('hidden', !this.authUser);
     }
@@ -121,6 +130,7 @@ export class NovelPlatformApp {
 
         gamesGrid.innerHTML = this.games
             .filter(game => game.langs.indexOf(this.lang) > -1)
+            .filter(game => !this.onlyMine || game.owner === this.authUser)
             .map(game => {
             this.mappedGames[game.resource] = game;
             const hasSave = hasProgress(game.resource);
