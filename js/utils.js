@@ -23,10 +23,26 @@ export class Utils {
     }
 
     static async fetchJSON(url, options = {}) {
-        const data = await (await this.fetch(url, options)).json();
+        // Bypass this.fetch(): it throws on !ok and loses both the HTTP
+        // status and the JSON error body that callers decode from.
+        const config = {
+            headers: {
+                'Content-Type': 'application/json',
+                ...options.headers
+            },
+            ...options
+        };
+        if (config.body && typeof config.body === 'object')
+            config.body = JSON.stringify(config.body);
 
-        if (!data.success)
-            throw new Error('Fetch error: ' + (data.error || 'API request failed'));
+        const response = await fetch(url, config);
+        const data = await response.json().catch(() => ({}));
+
+        if (!response.ok || !data.success) {
+            const error = new Error(data.error || `HTTP ${response.status}`);
+            error.status = response.status;
+            throw error;
+        }
 
         return data;
     }
