@@ -52,6 +52,11 @@ echo "Running js/lib/layout/background-style.test.js..."
 node js/lib/layout/background-style.test.js
 echo -e "${GREEN}✓ background-style tests passed!${NC}"
 
+echo -e "${YELLOW}Running auth-errors tests...${NC}"
+echo "Running js/lib/auth-errors.test.js..."
+node js/lib/auth-errors.test.js
+echo -e "${GREEN}✓ auth-errors tests passed!${NC}"
+
 echo -e "${YELLOW}Running editor-context tests...${NC}"
 echo "Running js/editor-context.test.js..."
 node js/editor-context.test.js
