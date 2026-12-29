@@ -99,6 +99,9 @@ RU = "scenes/1.ru.act"
 [backgrounds.hall]
 src = "bg/hall.png"
 position = "static"
+fit = "cover"
+focus_x = "0.5"
+focus_y = "0.5"
 
 [stats]
 [stats.alive]

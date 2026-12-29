@@ -139,7 +139,7 @@ const text = new ActSerializer({ groups }).serialize(); // или serialize(pars
 ## Action handlers (`js/actions.js`)
 
 ```js
-action_setBackground([ bgKey ])
+action_setBackground([ bgKey ])          // картинка заполняет сцену на любом соотношении экрана; поля фона fit/focus_x/focus_y (lib/layout/background-style.js)
 action_showTitle([ title ])              // оверлей-тайтл; переход дальше — кликом (без авто-gotoNext)
 action_showPhrase([ text ])              // делегирует showPhrasePerson с personSprite=null
 action_showPhrasePerson([ personSprite, pseudoName?, text, hideAllOther? ])  // hideAllOther по умолчанию false; говорящий всегда становится виден
