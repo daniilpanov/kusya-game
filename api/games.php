@@ -159,7 +159,7 @@ TOML;
         // the game folder the user can freely edit or re-upload.
 
         $actTitle = str_replace(['"', "\n", "\r"], '', $title);
-        $scene = "[0]\nshowTitle(\"$actTitle\")\n\n[1]\nshowPhrase(\"Начало истории...\")\n";
+        $scene = "[0]\nshowTitle(\"$actTitle\")\n\n[1]\nshowPhrase(\"Начало истории...\")\n\n[2]\nend()\n";
 
         $files = [
             'config/descriptor.toml' => $descriptor . "\n",
