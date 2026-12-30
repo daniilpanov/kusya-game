@@ -6,8 +6,8 @@ RUN apt-get update && apt-get install -y --no-install-recommends libzip-dev ca-c
 
 # Node.js for the assistant MCP server (assistant/mcp-server.mjs is spawned
 # by OpenCode runs), copied from the official node image.
-COPY --from=node:22-bookworm-slim /usr/local/bin/node /usr/local/bin/node
-COPY --from=node:22-bookworm-slim /usr/local/lib/node_modules /usr/local/lib/node_modules
+COPY --from=node:24-bookworm-slim /usr/local/bin/node /usr/local/bin/node
+COPY --from=node:24-bookworm-slim /usr/local/lib/node_modules /usr/local/lib/node_modules
 
 # OpenCode CLI v2 via npm (its postinstall fetches the platform binary).
 # Installed "blind": correctness is only checked by the build-time
