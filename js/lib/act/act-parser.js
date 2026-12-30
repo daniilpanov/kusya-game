@@ -95,8 +95,25 @@ export class ActParser {
     }
 
     _stripComment(line) {
-        const idx = line.indexOf('//');
-        return idx !== -1 ? line.substring(0, idx) : line;
+        // '//' starts a comment only outside quoted strings (URLs and
+        // similar text inside "..." or '...' stay intact). There are no
+        // backslash escapes in the format, so a quote ends at the next
+        // occurrence of the same character — mirroring parseArgs.
+        let inString = false;
+        let stringChar = null;
+        for (let i = 0; i < line.length - 1; i++) {
+            const ch = line[i];
+            if (inString) {
+                if (ch === stringChar)
+                    inString = false;
+            } else if (ch === '"' || ch === "'") {
+                inString = true;
+                stringChar = ch;
+            } else if (ch === '/' && line[i + 1] === '/') {
+                return line.substring(0, i);
+            }
+        }
+        return line;
     }
 
     _isLabel(line) {

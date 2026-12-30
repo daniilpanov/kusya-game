@@ -641,6 +641,28 @@ function validateImportedGame(string $dir, array &$errors): array
     return $result;
 }
 
+// Mirrors ActParser._stripComment: '//' starts a comment only outside
+// quoted strings (there are no backslash escapes in the format).
+function actStripComment(string $line): string
+{
+    $inString = false;
+    $stringChar = null;
+    $len = strlen($line);
+    for ($i = 0; $i < $len - 1; $i++) {
+        $ch = $line[$i];
+        if ($inString) {
+            if ($ch === $stringChar)
+                $inString = false;
+        } elseif ($ch === '"' || $ch === "'") {
+            $inString = true;
+            $stringChar = $ch;
+        } elseif ($ch === '/' && $line[$i + 1] === '/') {
+            return substr($line, 0, $i);
+        }
+    }
+    return $line;
+}
+
 function validateImportedAct(string $text, string $rel, array $sceneKeys): array
 {
     $known = ['setBackground', 'showTitle', 'showPhrase', 'showPhrasePerson', 'showChoice', 'showChoicePerson', 'if', 'goto', 'gotoNext', 'gotoScene', 'gotoNextScene', 'cloneVar', 'setVar', 'addVar', 'addStats', 'movePersonSprite', 'showPersonSprite', 'hidePerson', 'end'];
@@ -652,8 +674,7 @@ function validateImportedAct(string $text, string $rel, array $sceneKeys): array
 
     foreach ($lines as $idx => $rawLine) {
         $lineNo = $idx + 1;
-        $commentPos = strpos($rawLine, '//');
-        $line = trim($commentPos === false ? $rawLine : substr($rawLine, 0, $commentPos));
+        $line = trim(actStripComment($rawLine));
         if ($line === '')
             continue;
 

@@ -89,6 +89,27 @@ const evaluate = expr => new ExpressionsParser({
 }
 
 {
+    // '//' inside quoted strings is text, not a comment
+    const { groups } = parse('[0]\nshowTitle("https://example.com")');
+    assert.equal(groups[0].actions[0].args[0], 'https://example.com');
+}
+
+{
+    const { groups } = parse("[0]\nshowPhrase('a // b')");
+    assert.equal(groups[0].actions[0].args[0], 'a // b');
+}
+
+{
+    const { groups } = parse('[0]\nif(x == "a//b"): target\n\n[target]\nend()');
+    assert.deepEqual(groups[0].actions[0].args, ['x == "a//b"', 'target']);
+}
+
+{
+    const { groups } = parse('[0]\nshowPhrase("don\'t // panic") // trailing comment');
+    assert.equal(groups[0].actions[0].args[0], "don't // panic");
+}
+
+{
     const { groups } = parse('[scene1]\nshowTitle("Scene 1")\n[scene2]\nshowTitle("Scene 2")');
     assert.equal(groups.length, 2);
     assert.equal(groups[0].key, 'scene1');
