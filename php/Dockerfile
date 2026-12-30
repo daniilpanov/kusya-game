@@ -20,7 +20,8 @@ RUN a2enmod rewrite headers
 
 COPY config/php.ini /usr/local/etc/php/conf.d/custom.ini
 
-RUN chown -R www-data:www-data /var/www/html
+RUN chown -R www-data:www-data /var/www/html \
+    && chown www-data:www-data /var/www
 WORKDIR /var/www/html
 
 EXPOSE 80
