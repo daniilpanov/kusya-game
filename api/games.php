@@ -1,5 +1,7 @@
 <?php
 require_once __DIR__ . '/descriptor.php';
+require_once __DIR__ . '/auth.php';
+require_once __DIR__ . '/game-state.php';
 
 header('Content-Type: application/json');
 
@@ -56,15 +58,28 @@ function getGamesList() {
     $rootGamesPath = dirname(__DIR__) . DIRECTORY_SEPARATOR . 'resources' . DIRECTORY_SEPARATOR . 'games' . DIRECTORY_SEPARATOR;
     $gameIds = scandir($rootGamesPath);
     $games = [];
+    $me = authCurrentUser();
+    $isAdmin = $me !== null && authCurrentRole() === 'admin';
     foreach ($gameIds as $gameId) {
         if ($gameId === '.' || $gameId === '..')
             continue;
 
         $infoFilename = $rootGamesPath . $gameId . DIRECTORY_SEPARATOR . 'config' . DIRECTORY_SEPARATOR . 'info.json';
 
-        if (file_exists($infoFilename))
-            $games[] = json_decode(file_get_contents($infoFilename), true)
-                    + ['resource' => $rootGamesUri . $gameId, 'descriptor' => $rootGamesUri . $gameId . '/config/descriptor.toml'];
+        if (file_exists($infoFilename)) {
+            $info = json_decode(file_get_contents($infoFilename), true);
+            if (!is_array($info))
+                continue;
+            // Activation/ownership come from the server-side registry
+            // (db/), never from the editable info.json.
+            $state = gameStateEntry($gameId);
+            if (($state['active'] ?? true) === false
+                && !$isAdmin && $me !== ($state['owner'] ?? null))
+                continue;
+            unset($info['owner'], $info['active'], $info['deactivatedBy'], $info['deactivatedByName']);
+            $games[] = $info + gameStatePublicFields($gameId)
+                + ['resource' => $rootGamesUri . $gameId, 'descriptor' => $rootGamesUri . $gameId . '/config/descriptor.toml'];
+        }
     }
 
     echo json_encode([
@@ -84,6 +99,8 @@ function createGame(): void
     $payload = json_decode(file_get_contents('php://input'), true);
     if (!is_array($payload))
         throw new Exception('Body must be JSON', 400);
+
+    $currentUser = authRequireGameCreator();
 
     $id = trim((string) ($payload['id'] ?? ''));
     if (!preg_match('/^[a-z0-9][a-z0-9_-]*$/', $id))
@@ -132,6 +149,8 @@ TOML;
             'langs' => [$lang],
             $lang => ['name' => $title, 'description' => $description],
         ];
+        // Ownership lives in the server-side game registry (db/), not in
+        // the game folder the user can freely edit or re-upload.
 
         $actTitle = str_replace(['"', "\n", "\r"], '', $title);
         $scene = "[0]\nshowTitle(\"$actTitle\")\n\n[1]\nshowPhrase(\"Начало истории...\")\n";
@@ -152,6 +171,7 @@ TOML;
 
         if (!rename($stagingDir, $targetDir))
             throw new Exception('Failed to create game directory', 500);
+        gameStateRegisterOwner($id, $currentUser);
     } catch (Exception $e) {
         removeTreeCreate($stagingDir);
         throw $e;
@@ -290,16 +310,20 @@ function deleteGame(): void
         || !file_exists($dir . DIRECTORY_SEPARATOR . 'config' . DIRECTORY_SEPARATOR . 'info.json'))
         throw new Exception("Game \"$gameId\" not found", 404);
 
+    gameStateRequireManager($gameId);
+
     $stagingDir = $rootGamesPath . DIRECTORY_SEPARATOR . '.deleted-' . bin2hex(random_bytes(4));
     if (!rename($dir, $stagingDir))
         throw new Exception('Failed to delete game', 500);
     removeTreeCreate($stagingDir);
+    gameStateRemove($gameId);
 
     echo json_encode(['success' => true, 'deleted' => $gameId]);
 }
 
 function importGame(): void
 {
+    $currentUser = authRequireGameCreator();
     // POST /api/games/import (multipart: file=@game.zip|.tar.gz, id?)
     // The archive is extracted to a staging directory and fully validated
     // there first; the game directory appears only when there are no errors.
@@ -475,9 +499,20 @@ function importGame(): void
         throw new Exception('Failed to install imported game', 500);
     }
 
+    // Authorization state is never taken from the archive: strip any
+    // forged owner/active fields and register the importer as owner.
+    $targetInfoPath = $rootGamesPath . $gameId . DIRECTORY_SEPARATOR . 'config' . DIRECTORY_SEPARATOR . 'info.json';
+    $targetInfo = json_decode((string) file_get_contents($targetInfoPath), true);
+    if (is_array($targetInfo)) {
+        unset($targetInfo['owner'], $targetInfo['active'], $targetInfo['deactivatedBy'], $targetInfo['deactivatedByName']);
+        file_put_contents($targetInfoPath, json_encode($targetInfo, JSON_PRETTY_PRINT | JSON_UNESCAPED_UNICODE) . "\n");
+    }
+    unset($info['raw']['owner'], $info['raw']['active'], $info['raw']['deactivatedBy'], $info['raw']['deactivatedByName']);
+    gameStateRegisterOwner($gameId, $currentUser);
+
     echo json_encode([
         'success' => true,
-        'game' => $info['raw'] + [
+        'game' => $info['raw'] + gameStatePublicFields($gameId) + [
             'resource' => '/resources/games/' . $gameId,
             'descriptor' => '/resources/games/' . $gameId . '/config/descriptor.toml',
         ],
