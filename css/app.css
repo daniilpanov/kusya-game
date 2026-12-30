@@ -143,9 +143,250 @@
     display: flex;
     gap: 8px;
     padding: 0 20px 20px;
+    flex-wrap: wrap;
 }
 
 .game-actions .btn {
-    flex: 1;
+    flex: 1 1 auto;
+    min-width: 0;
     margin: 0;
+}
+
+.hidden {
+    display: none !important;
+}
+
+/* Локальный вход и фильтр «только мои» */
+.auth-box {
+    margin-top: 10px;
+    display: flex;
+    gap: 8px;
+    align-items: center;
+    flex-wrap: wrap;
+}
+
+.auth-link {
+    padding: 6px 12px;
+    border: 1px solid #c3cad4;
+    border-radius: 6px;
+    background: #fff;
+    font-size: 14px;
+    text-decoration: none;
+    /* The header text is white — inheriting it made the label
+       white-on-white (invisible button). */
+    color: #1a1a1a;
+}
+
+.auth-page form {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    max-width: 340px;
+    margin: 16px 0;
+}
+
+.auth-page input[type="text"],
+.auth-page input[type="password"] {
+    padding: 10px 12px;
+    border: 1px solid #c3cad4;
+    border-radius: 8px;
+    font: inherit;
+    font-size: 16px;
+}
+
+.auth-page button {
+    padding: 8px 12px;
+    border: 1px solid #c3cad4;
+    border-radius: 8px;
+    background: #fff;
+    cursor: pointer;
+    font: inherit;
+    text-align: left;
+}
+
+.auth-account-actions {
+    display: flex;
+    gap: 8px;
+    flex-wrap: wrap;
+    margin: 12px 0;
+}
+
+#editorBtn {
+    padding: 4px 12px;
+    border: 1px solid #c3cad4;
+    border-radius: 6px;
+    background: #fff;
+    cursor: pointer;
+    font: inherit;
+    font-size: 14px;
+}
+
+.auth-box button {
+    padding: 6px 12px;
+    border: 1px solid #c3cad4;
+    border-radius: 6px;
+    background: #fff;
+    cursor: pointer;
+    font: inherit;
+    font-size: 14px;
+}
+
+#authUser {
+    display: flex;
+    gap: 10px;
+    align-items: center;
+    flex-wrap: wrap;
+}
+
+.auth-status {
+    font-size: 13px;
+    color: #7a5200;
+    flex-basis: 100%;
+}
+
+.game-owner {
+    font-size: 12px;
+    color: #667085;
+    margin: 2px 0 0;
+}
+
+.game-deactivated {
+    font-size: 12px;
+    color: #7a5200;
+    background: #fff4e0;
+    border-radius: 6px;
+    padding: 4px 8px;
+    margin: 4px 0 0;
+}
+
+/* Админка */
+.admin-panel {
+    margin-top: 28px;
+    border-top: 2px solid #d0d4da;
+    padding-top: 16px;
+}
+
+.admin-block {
+    margin-bottom: 20px;
+}
+
+.admin-create-form {
+    display: flex;
+    gap: 8px;
+    flex-wrap: wrap;
+    margin-bottom: 10px;
+}
+
+.admin-create-form input {
+    padding: 6px 8px;
+    border: 1px solid #c3cad4;
+    border-radius: 6px;
+    font: inherit;
+    font-size: 14px;
+}
+
+.admin-row {
+    display: flex;
+    gap: 8px;
+    align-items: center;
+    justify-content: space-between;
+    padding: 6px 0;
+    border-bottom: 1px solid #edf0f4;
+    font-size: 14px;
+}
+
+.admin-row button {
+    padding: 4px 10px;
+    border: 1px solid #c3cad4;
+    border-radius: 6px;
+    background: #fff;
+    cursor: pointer;
+    font: inherit;
+    font-size: 13px;
+    flex: 0 0 auto;
+}
+
+.admin-row-label {
+    flex: 1 1 160px;
+    min-width: 0;
+    overflow-wrap: anywhere;
+}
+
+.admin-row {
+    flex-wrap: wrap;
+}
+
+/* Separate admin page: sidebar sections, collapsible on mobile. */
+.admin-layout {
+    display: flex;
+    gap: 16px;
+    align-items: flex-start;
+    margin-top: 12px;
+}
+
+.admin-sidebar {
+    flex: 0 0 200px;
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+    border: 1px solid #d0d4da;
+    border-radius: 10px;
+    background: #fff;
+    padding: 10px;
+}
+
+.admin-nav-btn {
+    padding: 8px 12px;
+    border: 1px solid #c3cad4;
+    border-radius: 8px;
+    background: #fff;
+    cursor: pointer;
+    font: inherit;
+    text-align: left;
+}
+
+.admin-nav-btn.active {
+    background: #4a7bd0;
+    border-color: #4a7bd0;
+    color: #fff;
+}
+
+.admin-main {
+    flex: 1 1 auto;
+    min-width: 0;
+}
+
+#adminSidebarToggle {
+    display: none;
+    padding: 8px 12px;
+    border: 1px solid #c3cad4;
+    border-radius: 8px;
+    background: #fff;
+    cursor: pointer;
+    font: inherit;
+    margin-bottom: 10px;
+}
+
+@media (max-width: 700px) {
+    #adminSidebarToggle {
+        display: block;
+    }
+
+    .admin-layout {
+        flex-direction: column;
+    }
+
+    .admin-sidebar {
+        display: none;
+        width: 100%;
+        box-sizing: border-box;
+    }
+
+    .admin-layout.sidebar-open .admin-sidebar {
+        display: flex;
+    }
+
+    .admin-main {
+        width: 100%;
+    }
 }

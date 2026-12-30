@@ -1,0 +1,71 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Novel Platform - Админка</title>
+    <link rel="stylesheet" href="css/style.css">
+    <link rel="stylesheet" href="css/app.css">
+</head>
+<body>
+<div class="container">
+    <header class="header">
+        <h1>Админка</h1>
+        <p>Платформа для интерактивных визуальных новелл · <a href="/">На главную</a> · <span id="adminWho"></span> <button id="adminLogoutBtn" type="button">Выйти</button></p>
+    </header>
+
+    <main class="main">
+        <div id="adminGate" class="hidden">
+            <p id="adminGateText">Доступ только для администратора.</p>
+            <p><a href="/auth.html?next=/admin.html">Войти</a> · <a href="/">На главную</a></p>
+        </div>
+
+        <button id="adminSidebarToggle" type="button">☰ Меню</button>
+        <div id="adminLayout" class="admin-layout hidden">
+            <aside id="adminSidebar" class="admin-sidebar">
+                <button type="button" class="admin-nav-btn active" data-section="games">Игры</button>
+                <button type="button" class="admin-nav-btn" data-section="users">Пользователи</button>
+                <button type="button" class="admin-nav-btn" data-section="password">Сброс пароля</button>
+            </aside>
+
+            <div class="admin-main">
+                <div id="adminStatus" class="auth-status"></div>
+
+                <section id="section-games" class="admin-section">
+                    <h2>Игры</h2>
+                    <div id="adminGames"></div>
+                </section>
+
+                <section id="section-users" class="admin-section hidden">
+                    <h2>Пользователи</h2>
+                    <form id="adminCreateUserForm" class="admin-create-form">
+                        <input id="adminNewName" type="text" placeholder="Имя нового пользователя" autocomplete="off">
+                        <input id="adminNewPass" type="password" placeholder="Пароль" autocomplete="new-password">
+                        <button id="adminCreateUserBtn" type="button">Создать пользователя</button>
+                    </form>
+                    <div id="adminUsers"></div>
+                </section>
+
+                <section id="section-password" class="admin-section hidden">
+                    <h2>Сброс пароля</h2>
+                    <form id="adminResetForm" class="admin-create-form">
+                        <select id="resetUserSelect"></select>
+                        <input id="resetNewPass" type="password" placeholder="Новый пароль" autocomplete="new-password">
+                        <button id="resetPassBtn" type="button">Сбросить пароль</button>
+                    </form>
+                </section>
+            </div>
+        </div>
+    </main>
+</div>
+
+<script type="importmap">
+{
+    "imports": {
+        "#/": "./js/"
+    }
+}
+</script>
+<script type="module" src="js/admin-page.js"></script>
+</body>
+</html>

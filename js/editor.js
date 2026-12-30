@@ -36,6 +36,10 @@ export class ScenesEditor {
         this.selectedGroupIdx = -1;
         this.editorContext = null;
 
+        this.authUser = null;
+        this.authRole = null;
+        this.$editorContainer = document.getElementById('editorContainer');
+        this.$editorGate = document.getElementById('editorGate');
         this.$gameSelect = document.getElementById('gameSelect');
         this.$sceneSelect = document.getElementById('sceneSelect');
         this.$exportBtn = document.getElementById('exportBtn');
@@ -176,7 +180,33 @@ export class ScenesEditor {
             || confirm('В редакторе есть несохранённые правки открытой сцены. После операции сцена будет перезагружена с сервера и правки потеряются. Продолжить?');
     }
 
+    // The editor is a signed-in tool: anonymous visitors never see the
+    // editor UI or the game picker — only the gate with a login form.
+    async loadAuthGate() {
+        try {
+            const data = await Utils.fetchJSON('/api/auth/me');
+            this.authUser = data.user ?? null;
+            this.authRole = data.role ?? null;
+        } catch {
+            this.authUser = null;
+            this.authRole = null;
+        }
+        if (!this.authUser) {
+            this.$editorGate?.classList.remove('hidden');
+            return false;
+        }
+        this.$editorContainer?.classList.remove('hidden');
+        this.$editorGate?.classList.add('hidden');
+        return true;
+    }
+
+    get isAdmin() {
+        return this.authRole === 'admin';
+    }
+
     async init() {
+        if (!await this.loadAuthGate())
+            return;
         this.$gameSelect.addEventListener('change', () => this.loadGame(this.$gameSelect.value).catch(e => this.setStatus(e.message, 'error')));
         this.$sceneSelect.addEventListener('change', () => this.loadScene(this.$sceneSelect.value).catch(e => this.setStatus(e.message, 'error')));
         this.$exportBtn.addEventListener('click', event => {
@@ -241,7 +271,12 @@ export class ScenesEditor {
 
     async loadGames(selectResource = null) {
         const data = await Utils.fetchJSON('/api/games');
-        this.games = data.games;
+        // The editor picker lists only games the signed-in user may
+        // manage: their own (the admin sees all). Other users' games
+        // remain visible on the public games page for playing.
+        this.games = this.isAdmin
+            ? (data.games ?? [])
+            : (data.games ?? []).filter(game => game.owner === this.authUser);
 
         this.$gameSelect.innerHTML = '';
         this.$gameSelect.appendChild(new Option('Выберите игру...', ''));
@@ -530,6 +565,14 @@ export class ScenesEditor {
                     { value: 'misc', label: 'Прочее' },
                 ],
             },
+            {
+                name: 'variant', label: 'Вариант фона', type: 'select', value: 'normal',
+                options: [
+                    { value: 'normal', label: 'Обычный' },
+                    { value: 'portrait', label: 'Портретный (для вертикальных экранов)' },
+                ],
+                showWhen: { field: 'kind', values: ['background'] },
+            },
             { name: 'person', label: 'Персонаж', placeholder: 'hero', showWhen: { field: 'kind', values: ['sprite'] } },
             { name: 'name', label: 'Имя / эмоция', placeholder: 'happy', hint: 'Для спрайта — эмоция; для фона — id фона; для скрипта — id скрипта (по умолчанию имя файла)', showWhen: { field: 'kind', values: ['sprite', 'background', 'script'] } },
             {
@@ -571,6 +614,8 @@ export class ScenesEditor {
             form.append('name', values.name);
         if (values.slot)
             form.append('slot', values.slot);
+        if (values.variant)
+            form.append('variant', values.variant);
         if (values.replace)
             form.append('replace', '1');
 
