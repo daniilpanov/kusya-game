@@ -518,6 +518,20 @@ export class Game {
     doNextActionsGroup() {
         this.applyRestoredVisuals();
         this._interruptBackgroundProcesses();
+        // Advancing past the last group of the last scene finishes the
+        // game like end(): games without an explicit final end() (older
+        // scaffolds, imported games) must not dead-end on the final
+        // click. The cursor checks keep scene entry (index -1, e.g. via
+        // _switchToScene) and empty scenes unaffected.
+        const groups = this.sceneController.groups;
+        const atLastGroup = groups.length > 0
+            && this.sceneController.currentActionsGroupIndex >= groups.length - 1;
+        const atLastScene = this.currentSceneKeyIndex >= (this.orderedSceneKeys?.length ?? 1) - 1;
+        if (atLastGroup && atLastScene) {
+            this.clearProgressSave();
+            window.location.href = `/?finished=${this.gameResource}`;
+            return;
+        }
         return this.sceneController.doNextActionsGroup();
     }
 
