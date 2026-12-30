@@ -54,6 +54,7 @@
 <div id="pauseMenu" class="modal">
     <div class="modal-content">
         <h2>Меню</h2>
+        <p id="pauseTierBadge" class="pause-tier-badge"></p>
         <button id="resumeBtn" class="btn btn-primary">Продолжить</button>
         <button id="saveProgressBtn" class="btn btn-secondary">Сохранить игру</button>
         <button id="restartBtn" class="btn btn-secondary">Начать заново</button>
@@ -87,15 +88,30 @@
 
     const params = Utils.getUrlParams();
 
-    // /game/<id> derives the resource paths; legacy ?game_resource=…&game_descriptor_uri=… still works.
-    const gameIdFromPath = location.pathname.match(/^\/game\/([^/]+)\/?$/)?.[1];
+    // /game/<id> derives the resource paths; /game/<id>/dev|sketch adds
+    // the tier suffix. Legacy ?game_resource=…&game_descriptor_uri=… still works.
+    const gamePathMatch = location.pathname.match(/^\/game\/([^/]+)(?:\/(dev|sketch))?\/?$/);
+    const gameIdFromPath = gamePathMatch?.[1];
+    const gameTierFromPath = gamePathMatch?.[2] ?? null;
     const gameResource = params.get('game_resource')
-        ?? (gameIdFromPath ? `resources/games/${decodeURIComponent(gameIdFromPath)}` : null);
+        ?? (gameIdFromPath ? `resources/games/${decodeURIComponent(gameIdFromPath)}${gameTierFromPath ? '.' + gameTierFromPath : ''}` : null);
     const gameDescriptorUri = params.get('game_descriptor_uri')
         ?? (gameResource ? `${gameResource}/config/descriptor.toml` : null);
 
     if (!gameResource || !gameDescriptorUri)
         throw new Error('Missing required gameDescriptorUri');
+
+    // Pause-menu badge: which tier is being played. Its progress save is
+    // keyed by the tier resource, so saves never cross versions.
+    const gameTier = gameTierFromPath
+        ?? (gameResource.endsWith('.dev') ? 'dev' : gameResource.endsWith('.sketch') ? 'sketch' : 'prod');
+    const tierBadgeLabels = {
+        prod: 'Опубликованная версия',
+        dev: 'Дев-версия автора',
+        sketch: 'Скетч-версия',
+    };
+    document.getElementById('pauseTierBadge').textContent =
+        `Версия: ${tierBadgeLabels[gameTier]} · сохранение относится к этой версии`;
 
     const game = new Game(
         gameResource,

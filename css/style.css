@@ -109,6 +109,13 @@ body {
     animation: modalSlideIn 0.3s ease;
 }
 
+.pause-tier-badge {
+    margin: 0 0 14px;
+    color: #667085;
+    font-size: 14px;
+    text-align: center;
+}
+
 @keyframes modalSlideIn {
     from {
         opacity: 0;
@@ -169,6 +176,68 @@ body {
 .btn-secondary:hover {
     background: #e9ecef;
     border-color: #dee2e6;
+}
+
+.btn-danger {
+    background: #b42318;
+    color: white;
+}
+
+.btn-danger:hover {
+    transform: translateY(-2px);
+    box-shadow: 0 5px 15px rgba(180, 35, 24, 0.4);
+}
+
+/* Generic confirm/choice modal (js/game-versions.js dialogs) */
+.confirm-backdrop {
+    position: fixed;
+    inset: 0;
+    background: rgba(16, 24, 40, 0.45);
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    z-index: 1000;
+    padding: 16px;
+}
+
+.confirm-box {
+    background: #fff;
+    border-radius: 12px;
+    max-width: 460px;
+    width: 100%;
+    padding: 20px 22px;
+    box-shadow: 0 12px 32px rgba(16, 24, 40, 0.25);
+}
+
+.confirm-box h3 {
+    margin: 0 0 10px;
+    font-size: 18px;
+}
+
+.confirm-box p {
+    margin: 0 0 16px;
+    white-space: pre-line;
+    line-height: 1.45;
+}
+
+.confirm-actions {
+    display: flex;
+    gap: 8px;
+    justify-content: flex-end;
+    flex-wrap: wrap;
+}
+
+.confirm-actions .btn {
+    padding: 8px 16px;
+    font-size: 14px;
+    margin: 0;
+}
+
+.confirm-actions .btn:disabled {
+    opacity: 0.5;
+    cursor: not-allowed;
+    transform: none;
+    box-shadow: none;
 }
 
 @keyframes bounce {

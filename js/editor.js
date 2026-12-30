@@ -22,6 +22,9 @@ import { FlowGraphView } from '#/editor-graph.js';
 import { validateScriptModule } from '#/scripts/script-module.js';
 import { EditorAssistant } from '#/editor-assistant.js';
 import { GameBrowser } from '#/editor-files.js';
+import {
+    tierPlayUrl, versionActionsHtml, bindVersionActions, runVersionAction, confirmDialog,
+} from '#/game-versions.js';
 
 export class ScenesEditor {
     constructor() {
@@ -58,6 +61,13 @@ export class ScenesEditor {
         this.$uploadBgBtn = document.getElementById('uploadBgBtn');
         this.$uploadSpriteBtn = document.getElementById('uploadSpriteBtn');
         this.$statusBar = document.getElementById('statusBar');
+        this.$editorNoDevBanner = document.getElementById('editorNoDevBanner');
+        this.$startDevBtn = document.getElementById('startDevBtn');
+        this.$versionActionsBar = document.getElementById('versionActionsBar');
+        this.$versionTierLabel = document.getElementById('versionTierLabel');
+        this.$versionButtons = document.getElementById('versionButtons');
+        this.$versionPlayDevLink = document.getElementById('versionPlayDevLink');
+        this.$versionPlaySketchLink = document.getElementById('versionPlaySketchLink');
         this.$stageWrap = document.getElementById('stageWrap');
         this.$stageBox = document.getElementById('stageBox');
         this.$stageToolbarBg = document.getElementById('stageBgPalette');
@@ -88,7 +98,7 @@ export class ScenesEditor {
                 ast: this.ast,
                 descriptor: this.descriptor,
                 editorContext: this.ensureEditorContext(),
-                contextKey: `${this.game?.resource ?? ''}|${this.sceneFileName}`,
+                contextKey: `${this.workResource()}|${this.sceneFileName}`,
                 cursor: this.stageCursor,
             }),
             onCursorChange: (g, a) => this.onStageCursorChange(g, a),
@@ -155,11 +165,12 @@ export class ScenesEditor {
             getGameId: () => this.currentGameId(),
             hasUnsavedChanges: () => this.hasUnsavedSceneChanges(),
             onFilesChanged: () => this.reloadAfterAssistant(),
+            canRun: () => !this.game?.tiers || !!this.game.tiers.dev,
         });
 
         const filesHost = {
             getGameId: () => this.currentGameId(),
-            getGameResource: () => this.game?.resource ?? '',
+            getGameResource: () => this.workResource(),
             getDescriptor: () => this.descriptor,
             isAssistantActive: () => this.assistant.isRunActive(),
             setAssistantBlocked: blocked => this.assistant.setBlocked(blocked),
@@ -207,6 +218,29 @@ export class ScenesEditor {
         if (!await this.loadAuthGate())
             return;
         this.$gameSelect.addEventListener('change', () => this.loadGame(this.$gameSelect.value).catch(e => this.setStatus(e.message, 'error')));
+        if (this.$versionButtons) {
+            bindVersionActions(this.$versionButtons, () => this.game, {
+                onDone: async () => {
+                    await this.reloadCurrentGame();
+                    this.setStatus('Версия игры обновлена', 'success');
+                },
+                onError: error => this.setStatus(error.message, 'error'),
+            });
+        }
+        this.$startDevBtn?.addEventListener('click', async () => {
+            if (!this.game)
+                return;
+            this.$startDevBtn.disabled = true;
+            try {
+                await runVersionAction(this.game, 'start-dev');
+                await this.reloadCurrentGame();
+                this.setStatus('Дев-версия создана — теперь можно редактировать', 'success');
+            } catch (error) {
+                this.setStatus(error.message, 'error');
+            } finally {
+                this.$startDevBtn.disabled = false;
+            }
+        });
         this.$sceneSelect.addEventListener('change', () => this.loadScene(this.$sceneSelect.value).catch(e => this.setStatus(e.message, 'error')));
         this.$exportBtn.addEventListener('click', event => {
             event.stopPropagation();
@@ -293,6 +327,56 @@ export class ScenesEditor {
         return this.game ? this.game.resource.split('/').filter(Boolean).pop() : null;
     }
 
+    // The editor reads and previews the working copy (sketch over dev
+    // over prod); the picker and save URLs keep using the prod resource.
+    workResource() {
+        return this.game?.workResource ?? this.game?.resource ?? '';
+    }
+
+    workDescriptor() {
+        return this.game?.workDescriptor ?? this.game?.descriptor ?? '';
+    }
+
+    // Without a dev version there is nothing to write to yet: the banner
+    // offers the one way out (start-dev) and every write entry point is
+    // pre-disabled (the stage itself is inert). The server enforces the
+    // same rule with 409s as a safety net.
+    get noDevVersion() {
+        return !!this.game?.tiers && !this.game.tiers.dev;
+    }
+
+    updateVersionUi() {
+        const game = this.game;
+        const hasTiers = !!(game?.canManage && game.tiers);
+        this.$editorNoDevBanner?.classList.toggle('hidden', !this.noDevVersion);
+        this.$versionActionsBar?.classList.toggle('hidden', !hasTiers);
+        if (hasTiers) {
+            this.$versionButtons.innerHTML = versionActionsHtml(game, { withReset: true });
+            this.$versionTierLabel.textContent = game.tiers.sketch
+                ? 'Вы редактируете скетч — дев и прод не затронуты'
+                : game.tiers.dev
+                    ? 'Рабочая копия — дев-версия; правки сначала попадут в скетч'
+                    : 'Опубликованная версия (дев ещё не создан)';
+            this.$versionPlayDevLink?.classList.toggle('hidden', !game.tiers.dev);
+            if (game.tiers.dev)
+                this.$versionPlayDevLink.href = tierPlayUrl(game, 'dev');
+            this.$versionPlaySketchLink?.classList.toggle('hidden', !game.tiers.sketch);
+            if (game.tiers.sketch)
+                this.$versionPlaySketchLink.href = tierPlayUrl(game, 'sketch');
+        }
+        if (this.$stageWrap && 'inert' in this.$stageWrap)
+            this.$stageWrap.inert = this.noDevVersion;
+        this.manageGameButtons();
+    }
+
+    async reloadCurrentGame() {
+        if (!this.game)
+            return;
+        const resource = this.game.resource;
+        await this.loadGames(resource);
+        await this.loadGame(resource);
+    }
+
     // Header/toolbar game-management buttons: create is always available,
     // the rest need a selected game (descriptor loaded for uploads).
     manageGameButtons() {
@@ -301,7 +385,8 @@ export class ScenesEditor {
         // without a scene shows palettes, but scene-editing actions
         // (+ Действие, Граф) need a loaded scene.
         this.$stageWrap?.classList.toggle('hidden', !hasGame);
-        const hasScene = !!this.sceneKey;
+        const noDev = this.noDevVersion;
+        const hasScene = !!this.sceneKey && !noDev;
         if (this.$stageAddActionBtn)
             this.$stageAddActionBtn.disabled = !hasScene;
         this.$stageGraphToggleBtn.disabled = !hasScene;
@@ -311,13 +396,15 @@ export class ScenesEditor {
         this.$deleteGameBtn.disabled = !hasGame;
         this.$exportBtn.disabled = !hasGame;
         this.$filesBtn.disabled = !hasGame;
-        this.$createSceneBtn.disabled = !hasGame || !this.descriptor;
-        this.$renameSceneBtn.disabled = !this.sceneKey;
-        this.$deleteSceneBtn.disabled = !this.sceneKey;
-        this.$assistantToggleBtn.disabled = !hasGame;
-        const canUpload = hasGame && !!this.descriptor;
+        this.$createSceneBtn.disabled = !hasGame || !this.descriptor || noDev;
+        this.$renameSceneBtn.disabled = !this.sceneKey || noDev;
+        this.$deleteSceneBtn.disabled = !this.sceneKey || noDev;
+        this.$assistantToggleBtn.disabled = !hasGame || noDev;
+        const canUpload = hasGame && !!this.descriptor && !noDev;
         this.$uploadBgBtn.disabled = !canUpload;
         this.$uploadSpriteBtn.disabled = !canUpload;
+        if (noDev)
+            this.$saveBtn.disabled = true;
     }
 
     // Native <dialog> form modal. fields: [{name,label,type:'text'|'textarea'|
@@ -353,8 +440,12 @@ export class ScenesEditor {
                 let input;
                 if (field.type === 'select') {
                     input = document.createElement('select');
-                    for (const opt of field.options ?? [])
-                        input.appendChild(new Option(opt.label, opt.value));
+                    for (const opt of field.options ?? []) {
+                        const option = new Option(opt.label, opt.value);
+                        if (opt.disabled)
+                            option.disabled = true;
+                        input.appendChild(option);
+                    }
                     input.value = field.value ?? '';
                 } else if (field.type === 'textarea') {
                     input = document.createElement('textarea');
@@ -497,18 +588,46 @@ export class ScenesEditor {
             return;
         const lang = this.game.langs?.[0] ?? 'RU';
         const info = this.game[lang] ?? {};
+        const hasDev = !!this.game.tiers?.dev;
         const values = await this.openFormModal('Описание игры', [
             { name: 'title', label: 'Название', value: info.name ?? '' },
             { name: 'description', label: 'Описание', type: 'textarea', value: info.description ?? '' },
+            {
+                name: 'target', label: 'Куда сохранить', type: 'select', value: hasDev ? 'dev' : 'prod',
+                options: [
+                    { value: 'dev', label: 'В дев-версию (на главной — после публикации)', disabled: !hasDev },
+                    { value: 'prod', label: 'Сразу в опубликованную версию' },
+                ],
+                hint: hasDev ? undefined : 'Дев-версии ещё нет — сначала начните создавать новую версию',
+            },
+            {
+                name: 'prodWarning', label: '⚠ Внимание', type: 'textarea', readonly: true, rows: 2,
+                value: 'Название и описание на главной странице изменятся немедленно, до публикации новой версии.',
+                showWhen: { field: 'target', values: ['prod'] },
+            },
         ], 'Сохранить');
         if (!values)
             return;
+        const target = values.target === 'dev' && hasDev ? 'dev' : 'prod';
+        if (target === 'prod' && !(await confirmDialog({
+            title: 'Сохранить сразу в опубликованную версию?',
+            text: 'Название и описание на главной странице изменятся немедленно, до публикации новой версии.',
+            confirmLabel: 'Сохранить в прод',
+            danger: true,
+        })))
+            return;
         await Utils.fetchJSON(`/api/games/${this.currentGameId()}/info`, {
             method: 'POST',
-            body: { title: values.title, description: values.description },
+            body: { title: values.title, description: values.description, target },
         });
         await this.loadGames(this.game.resource);
-        this.setStatus('Описание игры обновлено', 'success');
+        // Saving to dev may have created a sketch: refresh the local game
+        // object (and the version bar) without reloading the scene.
+        this.game = this.games.find(game => game.resource === this.game.resource) ?? this.game;
+        this.updateVersionUi();
+        this.setStatus(target === 'prod'
+            ? 'Описание обновлено в опубликованной версии'
+            : 'Описание обновлено в дев-версии (на главной появится после публикации)', 'success');
     }
 
     async duplicateGameFlow() {
@@ -628,7 +747,7 @@ export class ScenesEditor {
 
         // Descriptor may have gained a background/person/sprite/template/script:
         // reload it and rebuild the editor context before rerendering.
-        this.descriptor = await Utils.fetchTOML(this.game.descriptor);
+        this.descriptor = await Utils.fetchTOML(this.workDescriptor());
         this.editorContext = null;
         this._stageRerender();
         this.setStatus(`Загружено: ${values.file.name}`, 'success');
@@ -642,8 +761,8 @@ export class ScenesEditor {
 
         if (!this.game) return;
 
-        this.descriptor = await Utils.fetchTOML(this.game.descriptor);
-        this.manageGameButtons();
+        this.descriptor = await Utils.fetchTOML(this.workDescriptor());
+        this.updateVersionUi();
         this.assistant.bindGame(this.currentGameId());
 
         this.rebuildSceneSelect();
@@ -669,7 +788,7 @@ export class ScenesEditor {
 
     ensureEditorContext() {
         if (!this.editorContext)
-            this.editorContext = buildEditorContext(this.descriptor, this.game?.resource);
+            this.editorContext = buildEditorContext(this.descriptor, this.workResource());
         return this.editorContext;
     }
 
@@ -704,7 +823,7 @@ export class ScenesEditor {
         this.sceneKey = sceneKey;
         this.sceneFileName = langPath.split('/').pop();
 
-        const response = await Utils.fetch(`${this.game.resource}/${langPath}`);
+        const response = await Utils.fetch(`${this.workResource()}/${langPath}`);
         const content = await response.text();
         this.ast = new ActParser({ content }).parse();
         try {
@@ -860,7 +979,7 @@ export class ScenesEditor {
         if (open) {
             if (!this.panelFlowView.editor)
                 this.panelFlowView.start();
-            this.panelFlowView.show(`${this.game.resource}|${this.sceneFileName}`);
+            this.panelFlowView.show(`${this.workResource()}|${this.sceneFileName}`);
             requestAnimationFrame(() =>
                 this.panelFlowView.fitToKey(this.currentFlowData()?.selectedGroupKey));
             // Mobile: the panel is a bottom sheet — bring the (sticky)
@@ -1432,7 +1551,9 @@ export class ScenesEditor {
         if (!this.game)
             return;
         const sceneKey = this.sceneKey;
-        await this.loadGame(this.game.resource);
+        const resource = this.game.resource;
+        await this.loadGames(resource);
+        await this.loadGame(resource);
         if (sceneKey && this.descriptor?.scenes?.[sceneKey])
             await this.loadScene(sceneKey);
     }

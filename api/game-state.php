@@ -120,3 +120,17 @@ function gameStateRequireManager(string $gameId): void
 {
     authRequireGameManager(gameStateOwner($gameId));
 }
+
+function gameStateSetFields(string $gameId, array $fields): void
+{
+    $data = gameStateLoad();
+    $entry = $data['games'][$gameId] ?? [];
+    foreach ($fields as $key => $value) {
+        if ($value === null)
+            unset($entry[$key]);
+        else
+            $entry[$key] = $value;
+    }
+    $data['games'][$gameId] = $entry;
+    gameStateSave($data);
+}

@@ -3,6 +3,7 @@ require_once __DIR__ . '/descriptor.php';
 require_once __DIR__ . '/act-scan.php';
 require_once __DIR__ . '/auth.php';
 require_once __DIR__ . '/game-state.php';
+require_once __DIR__ . '/game-versions.php';
 
 if ($_SERVER['REQUEST_METHOD'] === 'OPTIONS') {
     http_response_code(200);
@@ -95,11 +96,16 @@ function gameListItem(string $gameId): array
     ), true);
     if (!is_array($info))
         $info = [];
-    unset($info['owner'], $info['active'], $info['deactivatedBy'], $info['deactivatedByName']);
-    return $info + gameStatePublicFields($gameId) + [
+    unset($info['owner'], $info['active'], $info['deactivatedBy'], $info['deactivatedByName'],
+        $info['tiers'], $info['canManage'], $info['workResource'], $info['workDescriptor']);
+    $item = $info + gameStatePublicFields($gameId) + [
         'resource' => '/resources/games/' . $gameId,
         'descriptor' => '/resources/games/' . $gameId . '/config/descriptor.toml',
     ];
+    $tierFields = tierPublicFields($gameId);
+    if ($tierFields !== null)
+        $item += $tierFields;
+    return $item;
 }
 
 function readJsonBody(): array
@@ -129,14 +135,22 @@ function sanitizeSegment(string $value): string
 
 function updateGameInfo(string $gameId): void
 {
-    $dir = requireGameDir($gameId);
+    requireGameDir($gameId);
     $payload = readJsonBody();
+    gameStateRequireManager($gameId);
+
+    // The title/description live in every tier copy. "dev" writes the
+    // working copy (reaches the public list only on publish); "prod"
+    // writes the published copy immediately (the UI warns about that).
+    $target = (string) ($payload['target'] ?? 'prod');
+    if (!in_array($target, ['prod', 'dev'], true))
+        throw new Exception('target must be prod or dev', 400);
+    $dir = $target === 'dev' ? ensureSketchDir($gameId) : tierProdDir($gameId);
 
     $infoPath = $dir . DIRECTORY_SEPARATOR . 'config' . DIRECTORY_SEPARATOR . 'info.json';
     $info = json_decode(file_get_contents($infoPath), true);
     if (!is_array($info))
         throw new Exception('Invalid info.json', 500);
-    gameStateRequireManager($gameId);
 
     $lang = $info['langs'][0] ?? 'RU';
     if (!isset($info[$lang]) || !is_array($info[$lang]))
@@ -153,7 +167,7 @@ function updateGameInfo(string $gameId): void
 
     atomicWrite($infoPath, json_encode($info, JSON_PRETTY_PRINT | JSON_UNESCAPED_UNICODE) . "\n");
 
-    echo json_encode(['success' => true, 'game' => gameListItem($gameId)]);
+    echo json_encode(['success' => true, 'infoTarget' => $target, 'game' => gameListItem($gameId)]);
 }
 
 // Deactivate/reactivate a game: owner or admin only. The
@@ -377,8 +391,9 @@ function downloadTemplates(string $gameId): void
 
 function uploadAsset(string $gameId): void
 {
-    $dir = requireGameDir($gameId);
+    requireGameDir($gameId);
     gameStateRequireManager($gameId);
+    $dir = ensureSketchDir($gameId);
 
     $kind = preg_replace('/[^a-z]/', '', strtolower((string) ($_POST['kind'] ?? '')));
     if (!in_array($kind, ['background', 'sprite', 'template', 'script', 'misc'], true))
@@ -572,8 +587,9 @@ function entityReplaceScripts(string $dir, array $rules): void
 
 function entityOp(string $gameId): void
 {
-    $dir = requireGameDir($gameId);
+    requireGameDir($gameId);
     gameStateRequireManager($gameId);
+    $dir = ensureSketchDir($gameId);
     $payload = readJsonBody();
     $entity = (string) ($payload['entity'] ?? '');
     $op = (string) ($payload['op'] ?? '');
@@ -932,10 +948,13 @@ function filesListTarget(string $abs): array
 
 function filesOp(string $gameId): void
 {
-    $dir = requireGameDir($gameId);
+    requireGameDir($gameId);
     gameStateRequireManager($gameId);
     $payload = isset($_POST['op']) ? $_POST : readJsonBody();
     $op = (string) ($payload['op'] ?? '');
+    // Reads see the working copy; writes go to the sketch (created lazily).
+    $isWrite = in_array($op, ['save', 'replace', 'delete', 'rename'], true);
+    $dir = $isWrite ? ensureSketchDir($gameId) : gameWorkingDir($gameId);
     $descriptorPath = $dir . DIRECTORY_SEPARATOR . 'config' . DIRECTORY_SEPARATOR . 'descriptor.toml';
 
     if ($op === 'list') {
