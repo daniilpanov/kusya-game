@@ -6,21 +6,22 @@ RUN apt-get update && apt-get install -y --no-install-recommends libzip-dev ca-c
 
 # Node.js for the assistant MCP server (assistant/mcp-server.mjs is spawned
 # by OpenCode runs), copied from the official node image.
-COPY --from=node:22-bookworm-slim /usr/local/bin/node /usr/local/bin/node
-COPY --from=node:22-bookworm-slim /usr/local/lib/node_modules /usr/local/lib/node_modules
+COPY --from=node:24-bookworm-slim /usr/local/bin/node /usr/local/bin/node
+COPY --from=node:24-bookworm-slim /usr/local/lib/node_modules /usr/local/lib/node_modules
 
 # OpenCode CLI v2 via npm (its postinstall fetches the platform binary).
 # Installed "blind": correctness is only checked by the build-time
 # `opencode --version` below, not at authoring time.
 RUN ln -s /usr/local/lib/node_modules/npm/bin/npm-cli.js /usr/local/bin/npm \
-    && npm install -g opencode-ai@2 \
+    && npm install -g @opencode/cli@2 \
     && opencode --version
 
 RUN a2enmod rewrite headers
 
 COPY config/php.ini /usr/local/etc/php/conf.d/custom.ini
 
-RUN chown -R www-data:www-data /var/www/html
+RUN chown -R www-data:www-data /var/www/html \
+    && chown www-data:www-data /var/www
 WORKDIR /var/www/html
 
 EXPOSE 80
