@@ -25,7 +25,7 @@ function render() {
 
 function safeNext() {
     const next = new URLSearchParams(location.search).get('next') ?? '/';
-    return next.startsWith('/') && !next.startsWith('//') && next !== '/auth.html' ? next : '/';
+    return next.startsWith('/') && !next.startsWith('//') && next !== '/auth' ? next : '/';
 }
 
 async function submit(action) {

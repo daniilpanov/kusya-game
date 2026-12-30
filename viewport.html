@@ -103,7 +103,7 @@
         $w.value = width;
         $h.value = height;
 
-        frame.src = `game.html?game_resource=resources/games/${game}`
+        frame.src = `/game/${game}`
             + `&game_descriptor_uri=resources/games/${game}/config/descriptor.toml`;
 
         label.textContent = `${width} × ${height}`;

@@ -29,7 +29,7 @@ export class NovelPlatformApp {
     // and the current-user chip; write APIs are guarded server-side.
     wireAuth() {
         document.getElementById('editorBtn')?.addEventListener('click', () => {
-            window.location.href = '/editor.html';
+            window.location.href = '/editor';
         });
         document.getElementById('authLogoutBtn')?.addEventListener('click', async () => {
             try {
@@ -76,7 +76,7 @@ export class NovelPlatformApp {
         const userBox = document.getElementById('authUser');
         if (!userBox)
             return;
-        // Sign-in itself lives on /auth.html; the index only shows a
+        // Sign-in itself lives on /auth; the index only shows a
         // compact entry point (or the signed-in chip).
         document.getElementById('authLoginLink')?.classList.toggle('hidden', !!this.authUser);
         userBox.classList.toggle('hidden', !this.authUser);
@@ -204,12 +204,8 @@ export class NovelPlatformApp {
                 return;
             }
 
-            const params = new URLSearchParams({
-                game_resource: gameResource,
-                game_descriptor_uri: game.descriptor,
-            });
-
-            window.location.href = `game.html?${params.toString()}`;
+            const gameId = gameResource.split('/').filter(Boolean).pop();
+            window.location.href = `/game/${encodeURIComponent(gameId)}`;
         } finally {
             this.showLoading(false);
         }
