@@ -10,11 +10,12 @@ import { ResourceManager } from '#/resource-manager.js';
 import { ScriptModuleLoader } from '#/scripts/script-module.js';
 import { ScriptRunner } from '#/scripts/script-runner.js';
 import { backgroundStyle, isPortraitViewport, pickBackgroundImage } from '#/lib/layout/background-style.js';
+import { orderedSceneKeys } from '#/lib/scene/scene-order.js';
 
 export class Game {
     lang = "RU";
 
-    sortedSceneKeys = undefined;
+    orderedSceneKeys = undefined;
     sceneDescriptors = undefined;
     sceneController = undefined;
 
@@ -189,7 +190,7 @@ export class Game {
             scenes[scenesKey] = descriptor.scenes[scenesKey][this.lang];
 
         this.sceneDescriptors = scenes;
-        this.sortedSceneKeys = Object.keys(scenes).sort();
+        this.orderedSceneKeys = orderedSceneKeys(scenes);
 
         // Resume from a localStorage checkpoint when one exists: load the
         // saved scene, restore variables/stats, and park the cursor just
@@ -200,7 +201,7 @@ export class Game {
         // them here would be overwritten and restored persons vanish.
         let restored = false;
         const saved = loadProgress(this.gameResource);
-        if (saved && this.sortedSceneKeys.includes(String(saved.sceneKey))) {
+        if (saved && this.orderedSceneKeys.includes(String(saved.sceneKey))) {
             await this.loadSceneByKey(String(saved.sceneKey));
             if (saved.groupIndex < this.sceneController.groups.length) {
                 this.variables = { ...saved.variables };
@@ -225,11 +226,11 @@ export class Game {
 
     loadSceneByKeyIndex(keyIndex) {
         this.currentSceneKeyIndex = keyIndex;
-        return this._loadScene(this.sortedSceneKeys[keyIndex]);
+        return this._loadScene(this.orderedSceneKeys[keyIndex]);
     }
 
     loadSceneByKey(key) {
-        this.currentSceneKeyIndex = this.sortedSceneKeys.indexOf(key);
+        this.currentSceneKeyIndex = this.orderedSceneKeys.indexOf(key);
         return this._loadScene(key);
     }
 
@@ -437,7 +438,7 @@ export class Game {
         if (!this._lastCheckpoint) {
             const groupIndex = this.sceneController?.currentActionsGroupIndex;
             this._captureCheckpoint(
-                this.sortedSceneKeys?.[this.currentSceneKeyIndex],
+                this.orderedSceneKeys?.[this.currentSceneKeyIndex],
                 groupIndex !== undefined && groupIndex >= 0 ? groupIndex : 0,
             );
         } else {

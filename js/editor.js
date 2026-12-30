@@ -16,6 +16,7 @@ import {
 import { LiveStageView } from '#/editor-stage.js';
 import { resolveDragDestination, applyDragDestination, setActionPersonSprite, actionPersonId, isPlacementAction } from '#/lib/scene/drag-binding.js';
 import { buildStageSnapshot } from '#/lib/scene/stage-state.js';
+import { orderedSceneKeys } from '#/lib/scene/scene-order.js';
 import { buildEditorContext } from '#/editor-context.js';
 import { buildFlowGraph, resolveEdgeAction } from '#/lib/flow/flow-graph.js';
 import { FlowGraphView } from '#/editor-graph.js';
@@ -773,7 +774,7 @@ export class ScenesEditor {
     // the scene (placeholder choice) must keep the game context: the
     // dropdown stays populated and enabled, only the scene unloads.
     rebuildSceneSelect() {
-        const sceneKeys = Object.keys(this.descriptor?.scenes ?? {}).sort();
+        const sceneKeys = orderedSceneKeys(this.descriptor?.scenes);
         this.$sceneSelect.innerHTML = '';
         if (!this.game) {
             this.$sceneSelect.appendChild(new Option('Сначала выберите игру', ''));
@@ -1538,7 +1539,7 @@ export class ScenesEditor {
         await this.loadGame(this.game.resource);
         const target = (current && current !== key && this.descriptor?.scenes?.[current])
             ? current
-            : Object.keys(this.descriptor?.scenes ?? {}).sort()[0];
+            : orderedSceneKeys(this.descriptor?.scenes)[0];
         if (target)
             await this.loadScene(target);
         this.setStatus(`Сцена "${key}" удалена`, 'success');
