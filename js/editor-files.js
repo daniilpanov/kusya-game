@@ -459,6 +459,11 @@ export class GameBrowser {
                 ['✎', 'Переименовать фон', () => this.renameEntityPrompt(sel)],
                 ['🗑', 'Удалить фон', () => this.deleteEntityPrompt(sel)],
             ]));
+            if (bg.portrait_src) {
+                const prow = this.sidebarRow({ kind: 'file', path: bg.portrait_src }, '— портретный', bg.portrait_src, []);
+                prow.classList.add('structure-row-sub');
+                bgs.appendChild(prow);
+            }
         }
         this.$sidebar.appendChild(bgs);
 

@@ -192,6 +192,8 @@ function descriptorSchemaErrors(descriptor) {
             if (!Number.isFinite(n) || n < 0 || n > 1)
                 errors.push(`backgrounds.${id}.${key} must be a number from 0 to 1`);
         }
+        if (bg.portrait_src !== undefined && (typeof bg.portrait_src !== 'string' || !bg.portrait_src))
+            errors.push(`backgrounds.${id}.portrait_src must be a file path string`);
     }
     for (const [id, stat] of Object.entries(descriptor.stats ?? {})) {
         if (!isObject(stat))
@@ -373,8 +375,10 @@ function validateGame(root) {
             for (const file of Object.values(scene))
                 addRef(file, `scenes.${sceneKey}`);
     }
-    for (const [id, bg] of Object.entries(descriptor.backgrounds ?? {}))
+    for (const [id, bg] of Object.entries(descriptor.backgrounds ?? {})) {
         addRef(bg?.src, `backgrounds.${id}`);
+        addRef(bg?.portrait_src, `backgrounds.${id}.portrait_src`);
+    }
     for (const [personId, person] of Object.entries(descriptor.persons ?? {}))
         for (const file of Object.values(person?.sprites ?? {}))
             addRef(file, `persons.${personId}.sprites`);

@@ -370,8 +370,15 @@ function uploadAsset(string $gameId): void
             $bgId = sanitizeSegment((string) ($_POST['name'] ?? '')) ?: $stem;
             if ($bgId === '')
                 throw new Exception('Background id is required', 400);
+            $isPortrait = (string) ($_POST['variant'] ?? '') === 'portrait';
+            if ($isPortrait) {
+                $existing = descriptorLoad($descriptorPath);
+                $idx = descriptorSectionIndex($existing, ['backgrounds', $bgId]);
+                if ($idx === null || empty($existing[$idx]['kv']['src']))
+                    throw new Exception("Портретная версия требует существующий фон \"$bgId\" (сначала загрузите обычный)", 400);
+            }
             $relPath = 'bg/' . $safeFilename;
-            $registered = ['background' => $bgId];
+            $registered = ['background' => $bgId, 'portrait' => $isPortrait];
             break;
 
         case 'sprite':
@@ -441,10 +448,14 @@ function uploadAsset(string $gameId): void
 
     if ($kind === 'background') {
         $sections = descriptorLoad($descriptorPath);
-        descriptorSetValue($sections, ['backgrounds', $registered['background']], 'src', $relPath);
-        if (descriptorSectionIndex($sections, ['backgrounds', $registered['background']]) !== null
-            && !isset($sections[descriptorSectionIndex($sections, ['backgrounds', $registered['background']])]['kv']['position']))
-            descriptorSetValue($sections, ['backgrounds', $registered['background']], 'position', 'static');
+        if (!empty($registered['portrait'])) {
+            descriptorSetValue($sections, ['backgrounds', $registered['background']], 'portrait_src', $relPath);
+        } else {
+            descriptorSetValue($sections, ['backgrounds', $registered['background']], 'src', $relPath);
+            if (descriptorSectionIndex($sections, ['backgrounds', $registered['background']]) !== null
+                && !isset($sections[descriptorSectionIndex($sections, ['backgrounds', $registered['background']])]['kv']['position']))
+                descriptorSetValue($sections, ['backgrounds', $registered['background']], 'position', 'static');
+        }
         descriptorSave($descriptorPath, $sections);
     } elseif ($kind === 'sprite') {
         $sections = descriptorLoad($descriptorPath);
@@ -826,6 +837,8 @@ function filesRegisteredMap(array $sections): array
             }
         } elseif (count($path) === 2 && $path[0] === 'backgrounds' && isset($kv['src'])) {
             $map[(string) $kv['src']] = ['label' => 'background:' . $path[1], 'usageKeys' => ['background:' . $path[1]]];
+            if (!empty($kv['portrait_src']))
+                $map[(string) $kv['portrait_src']] = ['label' => 'background-portrait:' . $path[1], 'usageKeys' => []];
         } elseif (count($path) === 3 && $path[0] === 'persons' && $path[2] === 'sprites') {
             foreach ($kv as $emotion => $rel)
                 $map[(string) $rel] = ['label' => 'sprite:' . $path[1] . '.' . $emotion,
@@ -1034,6 +1047,8 @@ function filesOp(string $gameId): void
             $parts = explode(':', $info['label'], 2);
             if ($parts[0] === 'background')
                 $unregister = descriptorRemoveSection($sections, ['backgrounds', $parts[1]]) || $unregister;
+            elseif ($parts[0] === 'background-portrait')
+                $unregister = descriptorRemoveKey($sections, ['backgrounds', $parts[1]], 'portrait_src') || $unregister;
             elseif ($parts[0] === 'scene')
                 $unregister = descriptorRemoveSection($sections, ['scenes', $parts[1]]) || $unregister;
             elseif ($parts[0] === 'script')
