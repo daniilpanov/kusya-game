@@ -192,7 +192,7 @@ export const createHandlersMap = () => ({
         return this.loadSceneByKey(sceneKey).then(() => this.doNextActionsGroup());
     },
     action_gotoNextScene() {
-        return this.handlersMap._switchToScene(this.sortedSceneKeys[this.currentSceneKeyIndex + 1]);
+        return this.handlersMap._switchToScene(this.orderedSceneKeys[this.currentSceneKeyIndex + 1]);
     },
     action_gotoScene([ sceneKey ]) {
         return this.handlersMap._switchToScene(sceneKey);

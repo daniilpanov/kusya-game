@@ -77,6 +77,11 @@ echo "Running js/lib/scene/stage-state.test.js..."
 node js/lib/scene/stage-state.test.js
 echo -e "${GREEN}✓ stage-state tests passed!${NC}"
 
+echo -e "${YELLOW}Running scene-order tests...${NC}"
+echo "Running js/lib/scene/scene-order.test.js..."
+node js/lib/scene/scene-order.test.js
+echo -e "${GREEN}✓ scene-order tests passed!${NC}"
+
 echo -e "${YELLOW}Running import consistency tests...${NC}"
 echo "Running js/tests/imports.test.js..."
 node js/tests/imports.test.js

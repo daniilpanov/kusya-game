@@ -256,7 +256,7 @@ const makeController = (content, actionsHandler, onActionError = undefined) =>
             sceneTitle: { render: data => { rendered.title.push(data); return {}; } },
         },
         bgWrapper: { innerHTML: '', appendChild() {} },
-        sortedSceneKeys: ['1', '2'],
+        orderedSceneKeys: ['1', '2'],
         currentSceneKeyIndex: 0,
         loadSceneByKey(key) { this._loadedSceneKey = key; return Promise.resolve(); },
         doNextActionsGroup() { this._nextGroupCalls = (this._nextGroupCalls ?? 0) + 1; },
