@@ -226,6 +226,7 @@ function pidAlive(int $pid): bool
 //   runs/<runId>/events.jsonl    raw opencode --format json output
 //   runs/<runId>/stderr.log, launcher.log, prompt.txt
 //   opencode-data/               stable XDG_DATA_HOME for session persistence
+//   opencode-cache/              stable XDG_CACHE_HOME
 
 function assistantStateDir(): string
 {
@@ -236,7 +237,7 @@ function assistantStateDir(): string
 function ensureStateDirs(): void
 {
     $state = assistantStateDir();
-    foreach ([$state, "$state/games", "$state/runs", "$state/opencode-data"] as $dir) {
+    foreach ([$state, "$state/games", "$state/runs", "$state/opencode-data", "$state/opencode-cache"] as $dir) {
         if (!is_dir($dir) && !mkdir($dir, 0777, true) && !is_dir($dir))
             throw new Exception('Failed to create assistant state directory', 500);
     }
@@ -631,11 +632,13 @@ function assistantPreflight(string $configDir): void
         throw new Exception("OpenCode binary \"$bin\" not found in PATH (set KUSYA_OPENCODE_BIN)", 500);
 
     $dataDir = assistantStateDir() . DIRECTORY_SEPARATOR . 'opencode-data';
+    $cacheDir = assistantStateDir() . DIRECTORY_SEPARATOR . 'opencode-cache';
     // stderr goes to a log file (not /dev/null): preflight failures must
     // be diagnosable from the panel message and the server log.
     $stderrPath = $configDir . DIRECTORY_SEPARATOR . 'preflight-stderr.log';
     $cmd = 'XDG_CONFIG_HOME=' . escapeshellarg($configDir)
         . ' XDG_DATA_HOME=' . escapeshellarg($dataDir)
+        . ' XDG_CACHE_HOME=' . escapeshellarg($cacheDir)
         . ' timeout 30 ' . escapeshellarg($bin)
         . ' debug agents --standalone 2>' . escapeshellarg($stderrPath);
     $output = shell_exec($cmd);
@@ -886,7 +889,10 @@ function spawnAssistantRun(
             assistantModel(),
             $gameDirAbs,
         ];
-        $cmd = 'setsid nohup bash ' . implode(' ', array_map('escapeshellarg', $launcherArgs))
+        $stateDir = assistantStateDir();
+        $xdgEnv = 'env XDG_DATA_HOME=' . escapeshellarg($stateDir . '/opencode-data')
+            . ' XDG_CACHE_HOME=' . escapeshellarg($stateDir . '/opencode-cache');
+        $cmd = 'setsid nohup ' . $xdgEnv . ' bash ' . implode(' ', array_map('escapeshellarg', $launcherArgs))
             . ' >' . escapeshellarg($dir . '/launcher.log') . ' 2>&1 & echo $!';
         $pid = (int) trim((string) shell_exec($cmd));
         if ($pid <= 0)
