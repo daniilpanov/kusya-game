@@ -141,9 +141,22 @@ echo "Running js/tests/runtime-errors.test.js..."
 node js/tests/runtime-errors.test.js
 echo -e "${GREEN}✓ runtime error tests passed!${NC}"
 
+echo -e "${YELLOW}Running game versions tests...${NC}"
+echo "Running js/game-versions.test.js..."
+node js/game-versions.test.js
+echo -e "${GREEN}✓ game versions tests passed!${NC}"
+
+echo "Running js/lib/scene/scene-save-queue.test.js..."
+node js/lib/scene/scene-save-queue.test.js
+echo -e "${GREEN}✓ scene save queue tests passed!${NC}"
+
 echo -e "${YELLOW}Running store write tests...${NC}"
 echo "Running api/store-write.test.php..."
 php api/store-write.test.php
 echo -e "${GREEN}✓ store write tests passed!${NC}"
+
+echo "Running api/game-versions.test.php..."
+php api/game-versions.test.php
+echo -e "${GREEN}✓ tier info tests passed!${NC}"
 
 echo -e "${GREEN}=== All tests passed! ===${NC}"

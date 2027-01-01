@@ -424,7 +424,8 @@ export class ScenesEditor {
 
     // Native <dialog> form modal. fields: [{name,label,type:'text'|'textarea'|
     // 'select'|'file'|'checkbox',options?,value?,accept?,required?,hint?,
-    // showWhen?:{field,values:[...]}}]. Resolves values object or null.
+    // showWhen?:{field,values:[...]},onChange?:(value,controls)=>void}].
+    // Resolves values object or null.
     openFormModal(title, fields, submitLabel = 'OK') {
         return new Promise(resolve => {
             const dlg = document.createElement('dialog');
@@ -504,7 +505,10 @@ export class ScenesEditor {
             };
             for (const field of fields) {
                 if (field.type === 'select')
-                    controls[field.name]?.addEventListener('change', syncVisibility);
+                    controls[field.name]?.addEventListener('change', () => {
+                        syncVisibility();
+                        field.onChange?.(controls[field.name].value, controls);
+                    });
             }
             syncVisibility();
 
@@ -598,15 +602,28 @@ export class ScenesEditor {
         this.setStatus(`Игра «${values.title}» создана`, 'success');
     }
 
+    async readGameInfo(resource, lang) {
+        try {
+            const response = await Utils.fetch(`${resource}/config/info.json`);
+            return (await response.json())?.[lang] ?? {};
+        } catch {
+            return {};
+        }
+    }
+
     async editInfoFlow() {
         if (!this.game)
             return;
         const lang = this.game.langs?.[0] ?? 'RU';
-        const info = this.game[lang] ?? {};
         const hasDev = !!this.game.tiers?.dev;
+        const [workInfo, prodInfo] = await Promise.all([
+            this.readGameInfo(this.workResource(), lang),
+            this.readGameInfo(this.game.resource, lang),
+        ]);
+        const initialInfo = hasDev ? workInfo : prodInfo;
         const values = await this.openFormModal('Описание игры', [
-            { name: 'title', label: 'Название', value: info.name ?? '' },
-            { name: 'description', label: 'Описание', type: 'textarea', value: info.description ?? '' },
+            { name: 'title', label: 'Название', value: initialInfo.name ?? '' },
+            { name: 'description', label: 'Описание', type: 'textarea', value: initialInfo.description ?? '' },
             {
                 name: 'target', label: 'Куда сохранить', type: 'select', value: hasDev ? 'dev' : 'prod',
                 options: [
@@ -614,6 +631,11 @@ export class ScenesEditor {
                     { value: 'prod', label: 'Сразу в опубликованную версию' },
                 ],
                 hint: hasDev ? undefined : 'Дев-версии ещё нет — сначала начните создавать новую версию',
+                onChange: (target, controls) => {
+                    const info = target === 'dev' ? workInfo : prodInfo;
+                    controls.title.value = info.name ?? '';
+                    controls.description.value = info.description ?? '';
+                },
             },
             {
                 name: 'prodWarning', label: '⚠ Внимание', type: 'textarea', readonly: true, rows: 2,
