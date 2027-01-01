@@ -27,6 +27,15 @@ export function tierAvailable(game, tier) {
     return tier === 'prod' ? true : !!game.tiers?.[tier];
 }
 
+// Dev and sketch share the dev description; prod uses the published one.
+export function gameDisplayInfo(game, tier, lang) {
+    const base = game[lang] ?? {};
+    const dev = tier !== 'prod' ? game.devInfo?.[lang] : null;
+    return dev
+        ? { name: dev.name ?? base.name ?? '', description: dev.description ?? base.description ?? '' }
+        : base;
+}
+
 // One entry per promotion op: label, what it does (button title) and why
 // it may be pre-disabled for the current tier state.
 const VERSION_OPS = [

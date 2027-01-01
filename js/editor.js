@@ -16,6 +16,7 @@ import {
 import { LiveStageView } from '#/editor-stage.js';
 import { resolveDragDestination, applyDragDestination, setActionPersonSprite, actionPersonId, isPlacementAction } from '#/lib/scene/drag-binding.js';
 import { buildStageSnapshot } from '#/lib/scene/stage-state.js';
+import { createSceneSaveQueue } from '#/lib/scene/scene-save-queue.js';
 import { orderedSceneKeys } from '#/lib/scene/scene-order.js';
 import { buildEditorContext } from '#/editor-context.js';
 import { buildFlowGraph, resolveEdgeAction } from '#/lib/flow/flow-graph.js';
@@ -84,6 +85,19 @@ export class ScenesEditor {
         this.stageCursor = { groupIndex: 0, actionIndex: -1 };
         this._undoStack = [];
         this._redoStack = [];
+        this._sceneSaveQueue = createSceneSaveQueue({
+            save: (fileName, text) => this.postSceneText(fileName, text),
+            onSaved: (fileName, text) => {
+                if (this.sceneFileName === fileName) {
+                    this._savedSceneText = text;
+                    this.setStatus('Сохранено', 'success');
+                }
+            },
+            onError: (error, fileName) => {
+                if (this.sceneFileName === fileName)
+                    this.setStatus(`Не удалось сохранить: ${error.message}`, 'error');
+            },
+        });
 
         this.stageView = new LiveStageView({
             els: {
@@ -410,7 +424,8 @@ export class ScenesEditor {
 
     // Native <dialog> form modal. fields: [{name,label,type:'text'|'textarea'|
     // 'select'|'file'|'checkbox',options?,value?,accept?,required?,hint?,
-    // showWhen?:{field,values:[...]}}]. Resolves values object or null.
+    // showWhen?:{field,values:[...]},onChange?:(value,controls)=>void}].
+    // Resolves values object or null.
     openFormModal(title, fields, submitLabel = 'OK') {
         return new Promise(resolve => {
             const dlg = document.createElement('dialog');
@@ -490,7 +505,10 @@ export class ScenesEditor {
             };
             for (const field of fields) {
                 if (field.type === 'select')
-                    controls[field.name]?.addEventListener('change', syncVisibility);
+                    controls[field.name]?.addEventListener('change', () => {
+                        syncVisibility();
+                        field.onChange?.(controls[field.name].value, controls);
+                    });
             }
             syncVisibility();
 
@@ -584,15 +602,28 @@ export class ScenesEditor {
         this.setStatus(`Игра «${values.title}» создана`, 'success');
     }
 
+    async readGameInfo(resource, lang) {
+        try {
+            const response = await Utils.fetch(`${resource}/config/info.json`);
+            return (await response.json())?.[lang] ?? {};
+        } catch {
+            return {};
+        }
+    }
+
     async editInfoFlow() {
         if (!this.game)
             return;
         const lang = this.game.langs?.[0] ?? 'RU';
-        const info = this.game[lang] ?? {};
         const hasDev = !!this.game.tiers?.dev;
+        const [workInfo, prodInfo] = await Promise.all([
+            this.readGameInfo(this.workResource(), lang),
+            this.readGameInfo(this.game.resource, lang),
+        ]);
+        const initialInfo = hasDev ? workInfo : prodInfo;
         const values = await this.openFormModal('Описание игры', [
-            { name: 'title', label: 'Название', value: info.name ?? '' },
-            { name: 'description', label: 'Описание', type: 'textarea', value: info.description ?? '' },
+            { name: 'title', label: 'Название', value: initialInfo.name ?? '' },
+            { name: 'description', label: 'Описание', type: 'textarea', value: initialInfo.description ?? '' },
             {
                 name: 'target', label: 'Куда сохранить', type: 'select', value: hasDev ? 'dev' : 'prod',
                 options: [
@@ -600,6 +631,11 @@ export class ScenesEditor {
                     { value: 'prod', label: 'Сразу в опубликованную версию' },
                 ],
                 hint: hasDev ? undefined : 'Дев-версии ещё нет — сначала начните создавать новую версию',
+                onChange: (target, controls) => {
+                    const info = target === 'dev' ? workInfo : prodInfo;
+                    controls.title.value = info.name ?? '';
+                    controls.description.value = info.description ?? '';
+                },
             },
             {
                 name: 'prodWarning', label: '⚠ Внимание', type: 'textarea', readonly: true, rows: 2,
@@ -794,6 +830,7 @@ export class ScenesEditor {
     }
 
     resetScene() {
+        this._sceneSaveQueue.cancel();
         this.ast = null;
         this._savedSceneText = null;
         this.sceneKey = null;
@@ -820,6 +857,7 @@ export class ScenesEditor {
             return;
         }
 
+        this._sceneSaveQueue.cancel();
         const langPath = this.descriptor.scenes[sceneKey].RU;
         this.sceneKey = sceneKey;
         this.sceneFileName = langPath.split('/').pop();
@@ -960,6 +998,7 @@ export class ScenesEditor {
         this.refreshVarsDatalist();
         this.stageView.render();
         this.panelFlowView.syncIfVisible();
+        this.scheduleSceneSave();
     }
 
     onStageCursorChange(groupIndex, actionIndex) {
@@ -1450,6 +1489,26 @@ export class ScenesEditor {
         this.setStatus(`Файл ${link.download} сохранён`, 'success');
     }
 
+    scheduleSceneSave() {
+        if (!this.ast || !this.sceneFileName || this.noDevVersion)
+            return;
+        let text;
+        try {
+            text = this.buildSceneText();
+        } catch {
+            return;
+        }
+        if (text !== this._savedSceneText)
+            this._sceneSaveQueue.schedule(this.sceneFileName, text);
+    }
+
+    postSceneText(fileName, text) {
+        return Utils.fetchJSON(`/api/games/${encodeURIComponent(this.currentGameId())}/scenes/${encodeURIComponent(fileName)}`, {
+            method: 'POST',
+            body: { content: text },
+        });
+    }
+
     async saveScene() {
         let text;
         try {
@@ -1460,21 +1519,24 @@ export class ScenesEditor {
 
         this.$saveBtn.disabled = true;
         try {
-            await Utils.fetchJSON(`/api/games/${this.game.resource.split('/').pop()}/scenes/${encodeURIComponent(this.sceneFileName)}`, {
-                method: 'POST',
-                body: { content: text },
-            });
-            this._savedSceneText = text;
-            this.setStatus(`Сцена "${this.sceneKey}" сохранена на сервер`, 'success');
-        } catch (error) {
-            this.setStatus(`Не удалось сохранить: ${error.message}`, 'error');
+            const result = await this._sceneSaveQueue.saveNow(this.sceneFileName, text);
+            if (result.ok) {
+                this._savedSceneText = text;
+                this.setStatus(`Сцена "${this.sceneKey}" сохранена на сервер`, 'success');
+            } else {
+                this.setStatus(`Не удалось сохранить: ${result.error.message}`, 'error');
+            }
         } finally {
             this.$saveBtn.disabled = false;
         }
     }
 
     hasUnsavedSceneChanges() {
-        if (!this.ast || this._savedSceneText == null)
+        if (!this.ast)
+            return false;
+        if (this._sceneSaveQueue.isBusy())
+            return true;
+        if (this._savedSceneText == null)
             return false;
         try {
             return this.buildSceneText() !== this._savedSceneText;
