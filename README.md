@@ -5,10 +5,13 @@
 ## Быстрый старт
 
 ```bash
-docker compose up -d       # http://localhost:8080
-# без Docker (флаги -d нужны: лимит загрузки PHP по умолчанию не пускает фоны по 4 МБ)
-php -d upload_max_filesize=32M -d post_max_size=32M -S localhost:8080 router.php
+cp .env.example .env       # задать KUSYA_ADMIN_PASS; порт Docker — KUSYA_PORT (по умолчанию 8080)
+./run-docker.sh --up       # http://localhost:$KUSYA_PORT (права на resources/games + сборка + проверка записи)
+# без Docker (PORT по умолчанию 18080):
+./run-app.sh
 ```
+
+Лаунчеры сами выставляют права: состояние приложения (`db/`) изолировано по режиму — локальный запуск использует хост-`db/` (`0700`/`0600`, включая стейт ассистента `db/assistant-state`), Docker — приватный named volume `kusya_db` (`www-data:www-data 0700`). Общий каталог игр `resources/games` получает единую политику из `permissions.sh` — `chmod -R a+rwX` (`umask 0000`, каталоги `0777`, файлы `0666`), чтобы оба режима с любыми uid/gid могли редактировать одни и те же игры.
 
 Откройте главную страницу — список игр. Кнопка «Редактор сцен» ведёт в редактор выбранной игры (`editor.html`).
 
