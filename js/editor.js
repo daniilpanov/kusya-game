@@ -16,6 +16,7 @@ import {
 import { LiveStageView } from '#/editor-stage.js';
 import { resolveDragDestination, applyDragDestination, setActionPersonSprite, actionPersonId, isPlacementAction } from '#/lib/scene/drag-binding.js';
 import { buildStageSnapshot } from '#/lib/scene/stage-state.js';
+import { createSceneSaveQueue } from '#/lib/scene/scene-save-queue.js';
 import { orderedSceneKeys } from '#/lib/scene/scene-order.js';
 import { buildEditorContext } from '#/editor-context.js';
 import { buildFlowGraph, resolveEdgeAction } from '#/lib/flow/flow-graph.js';
@@ -84,6 +85,19 @@ export class ScenesEditor {
         this.stageCursor = { groupIndex: 0, actionIndex: -1 };
         this._undoStack = [];
         this._redoStack = [];
+        this._sceneSaveQueue = createSceneSaveQueue({
+            save: (fileName, text) => this.postSceneText(fileName, text),
+            onSaved: (fileName, text) => {
+                if (this.sceneFileName === fileName) {
+                    this._savedSceneText = text;
+                    this.setStatus('Сохранено', 'success');
+                }
+            },
+            onError: (error, fileName) => {
+                if (this.sceneFileName === fileName)
+                    this.setStatus(`Не удалось сохранить: ${error.message}`, 'error');
+            },
+        });
 
         this.stageView = new LiveStageView({
             els: {
@@ -794,6 +808,7 @@ export class ScenesEditor {
     }
 
     resetScene() {
+        this._sceneSaveQueue.cancel();
         this.ast = null;
         this._savedSceneText = null;
         this.sceneKey = null;
@@ -820,6 +835,7 @@ export class ScenesEditor {
             return;
         }
 
+        this._sceneSaveQueue.cancel();
         const langPath = this.descriptor.scenes[sceneKey].RU;
         this.sceneKey = sceneKey;
         this.sceneFileName = langPath.split('/').pop();
@@ -960,6 +976,7 @@ export class ScenesEditor {
         this.refreshVarsDatalist();
         this.stageView.render();
         this.panelFlowView.syncIfVisible();
+        this.scheduleSceneSave();
     }
 
     onStageCursorChange(groupIndex, actionIndex) {
@@ -1450,6 +1467,26 @@ export class ScenesEditor {
         this.setStatus(`Файл ${link.download} сохранён`, 'success');
     }
 
+    scheduleSceneSave() {
+        if (!this.ast || !this.sceneFileName || this.noDevVersion)
+            return;
+        let text;
+        try {
+            text = this.buildSceneText();
+        } catch {
+            return;
+        }
+        if (text !== this._savedSceneText)
+            this._sceneSaveQueue.schedule(this.sceneFileName, text);
+    }
+
+    postSceneText(fileName, text) {
+        return Utils.fetchJSON(`/api/games/${encodeURIComponent(this.currentGameId())}/scenes/${encodeURIComponent(fileName)}`, {
+            method: 'POST',
+            body: { content: text },
+        });
+    }
+
     async saveScene() {
         let text;
         try {
@@ -1460,21 +1497,24 @@ export class ScenesEditor {
 
         this.$saveBtn.disabled = true;
         try {
-            await Utils.fetchJSON(`/api/games/${this.game.resource.split('/').pop()}/scenes/${encodeURIComponent(this.sceneFileName)}`, {
-                method: 'POST',
-                body: { content: text },
-            });
-            this._savedSceneText = text;
-            this.setStatus(`Сцена "${this.sceneKey}" сохранена на сервер`, 'success');
-        } catch (error) {
-            this.setStatus(`Не удалось сохранить: ${error.message}`, 'error');
+            const result = await this._sceneSaveQueue.saveNow(this.sceneFileName, text);
+            if (result.ok) {
+                this._savedSceneText = text;
+                this.setStatus(`Сцена "${this.sceneKey}" сохранена на сервер`, 'success');
+            } else {
+                this.setStatus(`Не удалось сохранить: ${result.error.message}`, 'error');
+            }
         } finally {
             this.$saveBtn.disabled = false;
         }
     }
 
     hasUnsavedSceneChanges() {
-        if (!this.ast || this._savedSceneText == null)
+        if (!this.ast)
+            return false;
+        if (this._sceneSaveQueue.isBusy())
+            return true;
+        if (this._savedSceneText == null)
             return false;
         try {
             return this.buildSceneText() !== this._savedSceneText;

@@ -1,5 +1,6 @@
 <?php
 require_once __DIR__ . '/descriptor.php';
+require_once __DIR__ . '/store-write.php';
 require_once __DIR__ . '/act-scan.php';
 require_once __DIR__ . '/game-state.php';
 require_once __DIR__ . '/game-versions.php';
@@ -193,16 +194,8 @@ function saveScene($gameId, $sceneFile) {
     if (!$scenesDir || !$targetPath || strpos($targetPath, $scenesDir . DIRECTORY_SEPARATOR) !== 0)
         throw new Exception("Scene file not found in game \"$gameId\"", 404);
 
-    // Atomic write: tmp file in the same dir + rename; keep a one-shot backup
-    $tmpPath = $targetPath . '.tmp';
-    if (file_put_contents($tmpPath, $payload['content']) === false)
-        throw new Exception('Failed to write temp file', 500);
-
     copy($targetPath, $targetPath . '.bak');
-    if (!rename($tmpPath, $targetPath)) {
-        unlink($tmpPath);
-        throw new Exception('Failed to replace scene file', 500);
-    }
+    storeWriteAtomic($targetPath, $payload['content']);
 
     http_response_code(200);
     echo json_encode([
