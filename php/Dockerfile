@@ -20,7 +20,13 @@ RUN a2enmod rewrite headers
 
 COPY config/php.ini /usr/local/etc/php/conf.d/custom.ini
 
-RUN chown -R www-data:www-data /var/www/html \
+# Shared game content needs other-write (0777 dirs, 0666 files);
+# private db/ stores set 0600/0700 explicitly in api/store-write.php.
+RUN printf 'umask 0000\n' >> /etc/apache2/envvars
+
+# Pre-create /var/www/html/db so the first kusya_db volume mount inherits www-data 0700.
+RUN install -d -o www-data -g www-data -m 0700 /var/www/html/db \
+    && chown -R www-data:www-data /var/www/html \
     && chown www-data:www-data /var/www
 WORKDIR /var/www/html
 

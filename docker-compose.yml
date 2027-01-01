@@ -11,19 +11,19 @@ services:
       # the admin account is seeded from these on first auth request.
       KUSYA_ADMIN_USER: ${KUSYA_ADMIN_USER:-}
       KUSYA_ADMIN_PASS: ${KUSYA_ADMIN_PASS:-}
-      # Assistant state (sessions, runs, snapshots) persists in the
-      # project db/ tree instead of the container's ephemeral /tmp.
+      # Assistant state (sessions, runs, snapshots) lives in the named
+      # kusya_db volume, isolated from the host db/ used by run-app.sh.
       KUSYA_ASSISTANT_STATE: /var/www/html/db/assistant-state
     volumes:
-      # Only what the container serves: code read-only, plus the two
-      # writable trees (runtime state in db/, user games). On the host,
-      # make them writable for the container's www-data (dev only):
-      #   chmod -R a+rwX db resources/games
+      # Code read-only; games are a shared writable bind-mount, runtime
+      # state (users, sessions, assistant) is a private named volume.
+      # On the host, make only resources/games writable for www-data:
+      #   chmod -R a+rwX resources/games
       - "./api:/var/www/html/api:ro"
       - "./assistant:/var/www/html/assistant:ro"
       - "./css:/var/www/html/css:ro"
       - "./js:/var/www/html/js:ro"
-      - "./db:/var/www/html/db"
+      - "kusya_db:/var/www/html/db"
       - "./resources/games:/var/www/html/resources/games"
       - "./index.html:/var/www/html/index.html:ro"
       - "./game.html:/var/www/html/game.html:ro"
@@ -43,3 +43,6 @@ services:
 
 networks:
   novel-network:
+
+volumes:
+  kusya_db:
