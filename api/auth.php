@@ -5,6 +5,8 @@
 // (KUSYA_ADMIN_USER/KUSYA_ADMIN_PASS). Game ownership and activation
 // live in the server-side registry (api/game-state.php).
 
+require_once __DIR__ . '/store-write.php';
+
 function authStorePath(): string
 {
     return dirname(__DIR__) . DIRECTORY_SEPARATOR . 'db' . DIRECTORY_SEPARATOR . 'users.json';
@@ -15,7 +17,13 @@ function authLoadUsers(): array
     $path = authStorePath();
     if (!is_file($path))
         return ['users' => []];
-    $data = json_decode((string) file_get_contents($path), true);
+    $lock = storeOpenLock($path, LOCK_SH);
+    try {
+        $data = json_decode((string) file_get_contents($path), true);
+    } finally {
+        flock($lock, LOCK_UN);
+        fclose($lock);
+    }
     return is_array($data) && isset($data['users']) && is_array($data['users'])
         ? $data
         : ['users' => []];
@@ -23,12 +31,19 @@ function authLoadUsers(): array
 
 function authSaveUsers(array $data): void
 {
-    $path = authStorePath();
-    $dir = dirname($path);
-    if (!is_dir($dir) && !mkdir($dir, 0700, true))
-        throw new Exception('Failed to create auth store', 500);
-    if (file_put_contents($path, json_encode($data, JSON_PRETTY_PRINT | JSON_UNESCAPED_UNICODE) . "\n", LOCK_EX) === false)
-        throw new Exception('Failed to write auth store', 500);
+    $json = json_encode($data, JSON_PRETTY_PRINT | JSON_UNESCAPED_UNICODE);
+    if ($json === false)
+        throw new Exception('Failed to encode auth store', 500);
+    storeWriteAtomic(authStorePath(), $json . "\n");
+}
+
+function authModifyUsers(callable $mutate): mixed
+{
+    return storeModify(authStorePath(), function (array &$data) use ($mutate) {
+        if (!isset($data['users']) || !is_array($data['users']))
+            $data['users'] = [];
+        return $mutate($data);
+    });
 }
 
 function authStartSession(): void
@@ -52,24 +67,24 @@ function authEnsureSeedAdmin(): void
     $name = strtolower(trim((string) (getenv('KUSYA_ADMIN_USER') ?: 'admin')));
     if (!preg_match('/^[a-z0-9_-]{3,32}$/', $name) || strlen($password) < 8)
         return;
-    $data = authLoadUsers();
-    foreach ($data['users'] as &$user) {
-        if (($user['name'] ?? '') === $name) {
-            if (($user['role'] ?? 'user') !== 'admin') {
-                $user['role'] = 'admin';
-                authSaveUsers($data);
-            }
+    // Only write when the seed admin is missing or is not an admin.
+    $found = authFindUser(authLoadUsers(), $name);
+    if ($found !== null && ($found[1]['role'] ?? 'user') === 'admin')
+        return;
+    authModifyUsers(function (array &$data) use ($name, $password) {
+        $found = authFindUser($data, $name);
+        if ($found !== null) {
+            $data['users'][$found[0]]['role'] = 'admin';
             return;
         }
-    }
-    $data['users'][] = [
-        'name' => $name,
-        'hash' => password_hash($password, PASSWORD_DEFAULT),
-        'role' => 'admin',
-        'active' => true,
-        'created' => date('c'),
-    ];
-    authSaveUsers($data);
+        $data['users'][] = [
+            'name' => $name,
+            'hash' => password_hash($password, PASSWORD_DEFAULT),
+            'role' => 'admin',
+            'active' => true,
+            'created' => date('c'),
+        ];
+    });
 }
 
 function authFindUser(array $data, string $name): ?array
@@ -205,18 +220,19 @@ function authDispatch(): void
                 $targetPassword = (string) ($payload['password'] ?? '');
                 if (strlen($targetPassword) < 8)
                     throw new Exception('Пароль должен быть не короче 8 символов', 400);
-                $data = authLoadUsers();
-                if (authFindUser($data, $targetName) !== null)
-                    throw new Exception('Такое имя уже занято', 409);
-                $newUser = [
-                    'name' => $targetName,
-                    'hash' => password_hash($targetPassword, PASSWORD_DEFAULT),
-                    'role' => 'user',
-                    'active' => true,
-                    'created' => date('c'),
-                ];
-                $data['users'][] = $newUser;
-                authSaveUsers($data);
+                $newUser = null;
+                authModifyUsers(function (array &$data) use (&$newUser, $targetName, $targetPassword) {
+                    if (authFindUser($data, $targetName) !== null)
+                        throw new Exception('Такое имя уже занято', 409);
+                    $newUser = [
+                        'name' => $targetName,
+                        'hash' => password_hash($targetPassword, PASSWORD_DEFAULT),
+                        'role' => 'user',
+                        'active' => true,
+                        'created' => date('c'),
+                    ];
+                    $data['users'][] = $newUser;
+                });
                 echo json_encode(['success' => true, 'user' => authPublicUser($newUser)]);
                 return;
             }
@@ -226,16 +242,17 @@ function authDispatch(): void
                     throw new Exception('active должно быть true или false', 400);
                 if ($targetName === authCurrentUser())
                     throw new Exception('Нельзя деактивировать собственный аккаунт через админку', 400);
-                $data = authLoadUsers();
-                $found = authFindUser($data, $targetName);
-                if ($found === null)
-                    throw new Exception('Пользователь не найден', 404);
-                if (($found[1]['role'] ?? 'user') === 'admin')
-                    throw new Exception('Администраторов нельзя деактивировать через админку', 403);
-                $data['users'][$found[0]]['active'] = $payload['active'];
-                $data['users'][$found[0]]['deactivatedBy'] = $payload['active'] ? null : 'admin';
-                authSaveUsers($data);
-                echo json_encode(['success' => true, 'user' => authPublicUser($data['users'][$found[0]])]);
+                $updated = authModifyUsers(function (array &$data) use ($targetName, $payload) {
+                    $found = authFindUser($data, $targetName);
+                    if ($found === null)
+                        throw new Exception('Пользователь не найден', 404);
+                    if (($found[1]['role'] ?? 'user') === 'admin')
+                        throw new Exception('Администраторов нельзя деактивировать через админку', 403);
+                    $data['users'][$found[0]]['active'] = $payload['active'];
+                    $data['users'][$found[0]]['deactivatedBy'] = $payload['active'] ? null : 'admin';
+                    return $data['users'][$found[0]];
+                });
+                echo json_encode(['success' => true, 'user' => authPublicUser($updated)]);
                 return;
             }
             if ($sub === 'set-password') {
@@ -243,27 +260,28 @@ function authDispatch(): void
                 $newPassword = (string) ($payload['newPassword'] ?? '');
                 if (strlen($newPassword) < 8)
                     throw new Exception('Пароль должен быть не короче 8 символов', 400);
-                $data = authLoadUsers();
-                $found = authFindUser($data, $targetName);
-                if ($found === null)
-                    throw new Exception('Пользователь не найден', 404);
-                $data['users'][$found[0]]['hash'] = password_hash($newPassword, PASSWORD_DEFAULT);
-                authSaveUsers($data);
-                echo json_encode(['success' => true, 'user' => authPublicUser($data['users'][$found[0]])]);
+                $updated = authModifyUsers(function (array &$data) use ($targetName, $newPassword) {
+                    $found = authFindUser($data, $targetName);
+                    if ($found === null)
+                        throw new Exception('Пользователь не найден', 404);
+                    $data['users'][$found[0]]['hash'] = password_hash($newPassword, PASSWORD_DEFAULT);
+                    return $data['users'][$found[0]];
+                });
+                echo json_encode(['success' => true, 'user' => authPublicUser($updated)]);
                 return;
             }
             if ($sub === 'delete') {
                 $targetName = authValidateName((string) ($payload['name'] ?? ''));
                 if ($targetName === authCurrentUser())
                     throw new Exception('Нельзя удалить собственный аккаунт', 400);
-                $data = authLoadUsers();
-                $found = authFindUser($data, $targetName);
-                if ($found === null)
-                    throw new Exception('Пользователь не найден', 404);
-                if (($found[1]['role'] ?? 'user') === 'admin')
-                    throw new Exception('Администраторов можно менять только через серверный стор', 403);
-                array_splice($data['users'], $found[0], 1);
-                authSaveUsers($data);
+                authModifyUsers(function (array &$data) use ($targetName) {
+                    $found = authFindUser($data, $targetName);
+                    if ($found === null)
+                        throw new Exception('Пользователь не найден', 404);
+                    if (($found[1]['role'] ?? 'user') === 'admin')
+                        throw new Exception('Администраторов можно менять только через серверный стор', 403);
+                    array_splice($data['users'], $found[0], 1);
+                });
                 echo json_encode(['success' => true, 'deleted' => $targetName]);
                 return;
             }
@@ -288,13 +306,13 @@ function authDispatch(): void
                 throw new Exception('Нужно войти', 401);
             if (authCurrentRole() === 'admin')
                 throw new Exception('Администратора нельзя деактивировать', 403);
-            $data = authLoadUsers();
-            $found = authFindUser($data, $me);
-            if ($found === null)
-                throw new Exception('Пользователь не найден', 404);
-            $data['users'][$found[0]]['active'] = false;
-            $data['users'][$found[0]]['deactivatedBy'] = 'self';
-            authSaveUsers($data);
+            authModifyUsers(function (array &$data) use ($me) {
+                $found = authFindUser($data, $me);
+                if ($found === null)
+                    throw new Exception('Пользователь не найден', 404);
+                $data['users'][$found[0]]['active'] = false;
+                $data['users'][$found[0]]['deactivatedBy'] = 'self';
+            });
             $_SESSION = [];
             session_destroy();
             echo json_encode(['success' => true, 'user' => null, 'deactivatedBy' => 'self']);
@@ -310,12 +328,12 @@ function authDispatch(): void
             $newPassword = (string) ($payload['newPassword'] ?? '');
             if (strlen($newPassword) < 8)
                 throw new Exception('Пароль должен быть не короче 8 символов', 400);
-            $data = authLoadUsers();
-            $found = authFindUser($data, $me);
-            if ($found === null || !password_verify($currentPassword, (string) ($found[1]['hash'] ?? '')))
-                throw new Exception('Неверный текущий пароль', 401);
-            $data['users'][$found[0]]['hash'] = password_hash($newPassword, PASSWORD_DEFAULT);
-            authSaveUsers($data);
+            authModifyUsers(function (array &$data) use ($me, $currentPassword, $newPassword) {
+                $found = authFindUser($data, $me);
+                if ($found === null || !password_verify($currentPassword, (string) ($found[1]['hash'] ?? '')))
+                    throw new Exception('Неверный текущий пароль', 401);
+                $data['users'][$found[0]]['hash'] = password_hash($newPassword, PASSWORD_DEFAULT);
+            });
             session_regenerate_id(true);
             echo json_encode(['success' => true, 'user' => $me]);
             return;
@@ -331,40 +349,34 @@ function authDispatch(): void
         if (strlen($password) < 8)
             throw new Exception('Пароль должен быть не короче 8 символов', 400);
 
-        $data = authLoadUsers();
-        $found = null;
-        foreach ($data['users'] as $user) {
-            if (($user['name'] ?? '') === $name) {
-                $found = $user;
-                break;
-            }
-        }
-
         if ($action === 'register') {
-            if ($found !== null)
-                throw new Exception('Такое имя уже занято', 409);
-            $data['users'][] = [
-                'name' => $name,
-                'hash' => password_hash($password, PASSWORD_DEFAULT),
-                'role' => 'user',
-                'active' => true,
-                'created' => date('c'),
-            ];
-            authSaveUsers($data);
-            $found = ['role' => 'user'];
+            $role = authModifyUsers(function (array &$data) use ($name, $password) {
+                if (authFindUser($data, $name) !== null)
+                    throw new Exception('Такое имя уже занято', 409);
+                $data['users'][] = [
+                    'name' => $name,
+                    'hash' => password_hash($password, PASSWORD_DEFAULT),
+                    'role' => 'user',
+                    'active' => true,
+                    'created' => date('c'),
+                ];
+                return 'user';
+            });
         } else {
-            if ($found === null || !password_verify($password, (string) ($found['hash'] ?? '')))
+            $found = authFindUser(authLoadUsers(), $name);
+            if ($found === null || !password_verify($password, (string) ($found[1]['hash'] ?? '')))
                 throw new Exception('Неверное имя или пароль', 401);
-            if (($found['active'] ?? true) === false)
-                throw new Exception(($found['deactivatedBy'] ?? null) === 'self'
+            if (($found[1]['active'] ?? true) === false)
+                throw new Exception(($found[1]['deactivatedBy'] ?? null) === 'self'
                     ? 'Аккаунт деактивирован пользователем'
                     : 'Аккаунт деактивирован администратором', 403);
+            $role = $found[1]['role'] ?? 'user';
         }
 
         authStartSession();
         session_regenerate_id(true);
         $_SESSION['user'] = $name;
-        echo json_encode(['success' => true, 'user' => $name, 'role' => $found['role'] ?? 'user']);
+        echo json_encode(['success' => true, 'user' => $name, 'role' => $role]);
     } catch (Exception $e) {
         $code = $e->getCode() ?: 400;
         http_response_code((int) $code);

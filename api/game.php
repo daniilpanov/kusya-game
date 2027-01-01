@@ -4,6 +4,7 @@ require_once __DIR__ . '/act-scan.php';
 require_once __DIR__ . '/auth.php';
 require_once __DIR__ . '/game-state.php';
 require_once __DIR__ . '/game-versions.php';
+require_once __DIR__ . '/store-write.php';
 
 if ($_SERVER['REQUEST_METHOD'] === 'OPTIONS') {
     http_response_code(200);
@@ -118,13 +119,7 @@ function readJsonBody(): array
 
 function atomicWrite(string $path, string $content): void
 {
-    $tmpPath = $path . '.tmp';
-    if (file_put_contents($tmpPath, $content) === false)
-        throw new Exception('Failed to write temp file', 500);
-    if (!rename($tmpPath, $path)) {
-        @unlink($tmpPath);
-        throw new Exception('Failed to replace file', 500);
-    }
+    storeWriteAtomic($path, $content);
 }
 
 function sanitizeSegment(string $value): string

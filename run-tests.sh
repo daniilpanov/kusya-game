@@ -141,4 +141,9 @@ echo "Running js/tests/runtime-errors.test.js..."
 node js/tests/runtime-errors.test.js
 echo -e "${GREEN}✓ runtime error tests passed!${NC}"
 
+echo -e "${YELLOW}Running store write tests...${NC}"
+echo "Running api/store-write.test.php..."
+php api/store-write.test.php
+echo -e "${GREEN}✓ store write tests passed!${NC}"
+
 echo -e "${GREEN}=== All tests passed! ===${NC}"

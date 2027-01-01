@@ -1,5 +1,6 @@
 <?php
 require_once __DIR__ . '/auth.php';
+require_once __DIR__ . '/store-write.php';
 
 // Server-side game registry: ownership and activation live OUTSIDE the
 // game folders (db/games-state.json in the project root), because game
@@ -27,7 +28,13 @@ function gameStateLoad(): array
     $path = gameStateStorePath();
     $data = ['games' => []];
     if (is_file($path)) {
-        $decoded = json_decode((string) file_get_contents($path), true);
+        $lock = storeOpenLock($path, LOCK_SH);
+        try {
+            $decoded = json_decode((string) file_get_contents($path), true);
+        } finally {
+            flock($lock, LOCK_UN);
+            fclose($lock);
+        }
         if (is_array($decoded) && isset($decoded['games']) && is_array($decoded['games']))
             $data = $decoded;
     }
@@ -43,12 +50,19 @@ function gameStateLoad(): array
 
 function gameStateSave(array $data): void
 {
-    $path = gameStateStorePath();
-    $dir = dirname($path);
-    if (!is_dir($dir) && !mkdir($dir, 0700, true))
-        throw new Exception('Failed to create game state store', 500);
-    if (file_put_contents($path, json_encode($data, JSON_PRETTY_PRINT | JSON_UNESCAPED_UNICODE) . "\n", LOCK_EX) === false)
-        throw new Exception('Failed to write game state store', 500);
+    $json = json_encode($data, JSON_PRETTY_PRINT | JSON_UNESCAPED_UNICODE);
+    if ($json === false)
+        throw new Exception('Failed to encode game state store', 500);
+    storeWriteAtomic(gameStateStorePath(), $json . "\n");
+}
+
+function gameStateModify(callable $mutate): mixed
+{
+    return storeModify(gameStateStorePath(), function (array &$data) use ($mutate) {
+        if (!isset($data['games']) || !is_array($data['games']))
+            $data['games'] = [];
+        return $mutate($data);
+    });
 }
 
 function gameStateEntry(string $gameId): ?array
@@ -87,33 +101,33 @@ function gameStatePublicFields(string $gameId): array
 
 function gameStateRegisterOwner(string $gameId, string $owner): void
 {
-    $data = gameStateLoad();
-    $entry = $data['games'][$gameId] ?? ['active' => true];
-    $entry['owner'] = $owner;
-    $data['games'][$gameId] = $entry;
-    gameStateSave($data);
+    gameStateModify(function (array &$data) use ($gameId, $owner) {
+        $entry = $data['games'][$gameId] ?? ['active' => true];
+        $entry['owner'] = $owner;
+        $data['games'][$gameId] = $entry;
+    });
 }
 
 function gameStateSetActive(string $gameId, bool $active, ?string $actorKind, ?string $actorName): void
 {
-    $data = gameStateLoad();
-    $entry = $data['games'][$gameId] ?? [];
-    if ($active) {
-        unset($entry['active'], $entry['deactivatedBy'], $entry['deactivatedByName']);
-    } else {
-        $entry['active'] = false;
-        $entry['deactivatedBy'] = $actorKind;
-        $entry['deactivatedByName'] = $actorName;
-    }
-    $data['games'][$gameId] = $entry;
-    gameStateSave($data);
+    gameStateModify(function (array &$data) use ($gameId, $active, $actorKind, $actorName) {
+        $entry = $data['games'][$gameId] ?? [];
+        if ($active) {
+            unset($entry['active'], $entry['deactivatedBy'], $entry['deactivatedByName']);
+        } else {
+            $entry['active'] = false;
+            $entry['deactivatedBy'] = $actorKind;
+            $entry['deactivatedByName'] = $actorName;
+        }
+        $data['games'][$gameId] = $entry;
+    });
 }
 
 function gameStateRemove(string $gameId): void
 {
-    $data = gameStateLoad();
-    unset($data['games'][$gameId]);
-    gameStateSave($data);
+    gameStateModify(function (array &$data) use ($gameId) {
+        unset($data['games'][$gameId]);
+    });
 }
 
 function gameStateRequireManager(string $gameId): void
@@ -123,14 +137,14 @@ function gameStateRequireManager(string $gameId): void
 
 function gameStateSetFields(string $gameId, array $fields): void
 {
-    $data = gameStateLoad();
-    $entry = $data['games'][$gameId] ?? [];
-    foreach ($fields as $key => $value) {
-        if ($value === null)
-            unset($entry[$key]);
-        else
-            $entry[$key] = $value;
-    }
-    $data['games'][$gameId] = $entry;
-    gameStateSave($data);
+    gameStateModify(function (array &$data) use ($gameId, $fields) {
+        $entry = $data['games'][$gameId] ?? [];
+        foreach ($fields as $key => $value) {
+            if ($value === null)
+                unset($entry[$key]);
+            else
+                $entry[$key] = $value;
+        }
+        $data['games'][$gameId] = $entry;
+    });
 }
