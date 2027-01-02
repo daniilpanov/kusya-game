@@ -150,4 +150,8 @@ echo "Running api/store-write.test.php..."
 php api/store-write.test.php
 echo -e "${GREEN}✓ store write tests passed!${NC}"
 
+echo "Running api/game-versions.test.php..."
+php api/game-versions.test.php
+echo -e "${GREEN}✓ tier info tests passed!${NC}"
+
 echo -e "${GREEN}=== All tests passed! ===${NC}"

@@ -97,6 +97,25 @@ function gameTiersOf(string $gameId): array
     ];
 }
 
+// Name/description from a tier's info.json, keyed by language.
+function tierInfoFields(string $dir): array
+{
+    $path = $dir . DIRECTORY_SEPARATOR . 'config' . DIRECTORY_SEPARATOR . 'info.json';
+    $info = is_file($path) ? json_decode((string) file_get_contents($path), true) : null;
+    if (!is_array($info))
+        return [];
+    $result = [];
+    foreach ((array) ($info['langs'] ?? []) as $lang) {
+        if (!is_string($lang) || !is_array($info[$lang] ?? null))
+            continue;
+        $result[$lang] = [
+            'name' => (string) ($info[$lang]['name'] ?? ''),
+            'description' => (string) ($info[$lang]['description'] ?? ''),
+        ];
+    }
+    return $result;
+}
+
 // Public list fields for viewers who may manage the game (owner/admin).
 // Other viewers get nothing — tiers are not even hinted at.
 function tierPublicFields(string $gameId): ?array
@@ -106,11 +125,14 @@ function tierPublicFields(string $gameId): ?array
     $tiers = gameTiersOf($gameId);
     // The editor's working copy: sketch over dev over prod.
     $workId = $gameId . ($tiers['sketch'] ? '.sketch' : ($tiers['dev'] ? '.dev' : ''));
+    $workDir = $tiers['sketch'] ? tierSketchDir($gameId)
+        : ($tiers['dev'] ? tierDevDir($gameId) : tierProdDir($gameId));
     return [
         'canManage' => true,
         'tiers' => $tiers,
         'workResource' => '/resources/games/' . $workId,
         'workDescriptor' => '/resources/games/' . $workId . '/config/descriptor.toml',
+        'devInfo' => $tiers['dev'] ? tierInfoFields($workDir) : null,
     ];
 }
 
