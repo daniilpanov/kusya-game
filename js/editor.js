@@ -647,20 +647,30 @@ export class ScenesEditor {
     async editInfoFlow() {
         if (!this.game)
             return;
+        const resource = this.game.resource;
+        await this.loadGames(resource);
+        this.game = this.games.find(game => game.resource === resource) ?? this.game;
         const lang = this.game.langs?.[0] ?? 'RU';
-        const info = this.game[lang] ?? {};
         const hasDev = !!this.game.tiers?.dev;
+        const prod = this.game[lang] ?? {};
+        const work = hasDev ? (this.game.devInfo?.[lang] ?? prod) : prod;
+        const initialTarget = hasDev ? 'dev' : 'prod';
+        const initialInfo = initialTarget === 'dev' ? work : prod;
         const values = await this.openFormModal('Описание игры', [
-            { name: 'title', label: 'Название', value: info.name ?? '' },
-            { name: 'description', label: 'Описание', type: 'textarea', value: info.description ?? '' },
             {
-                name: 'target', label: 'Куда сохранить', type: 'select', value: hasDev ? 'dev' : 'prod',
+                name: 'target', label: 'Версия', type: 'radio', value: initialTarget,
                 options: [
-                    { value: 'dev', label: 'В дев-версию (на главной — после публикации)', disabled: !hasDev },
-                    { value: 'prod', label: 'Сразу в опубликованную версию' },
+                    { value: 'prod', label: 'Прод' },
+                    { value: 'dev', label: 'Дев', disabled: !hasDev },
                 ],
-                hint: hasDev ? undefined : 'Дев-версии ещё нет — сначала начните создавать новую версию',
+                onChange: (target, controls) => {
+                    const info = target === 'dev' ? work : prod;
+                    controls.title.value = info.name ?? '';
+                    controls.description.value = info.description ?? '';
+                },
             },
+            { name: 'title', label: 'Название', value: initialInfo.name ?? '' },
+            { name: 'description', label: 'Описание', type: 'textarea', value: initialInfo.description ?? '' },
             {
                 name: 'prodWarning', label: '⚠ Внимание', type: 'textarea', readonly: true, rows: 2,
                 value: 'Название и описание на главной странице изменятся немедленно, до публикации новой версии.',
