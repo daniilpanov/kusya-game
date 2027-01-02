@@ -1,7 +1,7 @@
 import { Utils } from '#/utils.js';
 import { hasProgress, clearProgress } from '#/lib/save/progress-save.js';
 import {
-    TIER_LABELS, tierResource, tierPlayUrl, tierAvailable,
+    TIER_LABELS, tierResource, tierPlayUrl, tierAvailable, gameDisplayInfo,
     versionActionsHtml, bindVersionActions,
 } from '#/game-versions.js';
 
@@ -145,6 +145,7 @@ export class NovelPlatformApp {
             const wantedTier = canTiers ? (this.tierByResource[game.resource] ?? 'prod') : 'prod';
             const activeTier = canTiers && tierAvailable(game, wantedTier) ? wantedTier : 'prod';
             this.tierByResource[game.resource] = activeTier;
+            const info = gameDisplayInfo(game, activeTier, this.lang);
             const hasSave = hasProgress(tierResource(game, activeTier));
             const tierButtons = canTiers ? `
                     <div class="game-tiers">
@@ -166,8 +167,8 @@ export class NovelPlatformApp {
                             : '<div class="game-image-placeholder">📖</div>'}
                     </div>
                     <div class="game-info">
-                        <h3>${Utils.escapeHtml(game[this.lang].name)}</h3>
-                        <p class="game-description">${Utils.escapeHtml(game[this.lang].description || '')}</p>
+                        <h3>${Utils.escapeHtml(info.name ?? '')}</h3>
+                        <p class="game-description">${Utils.escapeHtml(info.description || '')}</p>
                         ${game.owner ? `<p class="game-owner">Владелец: ${Utils.escapeHtml(game.owner)}</p>` : ''}
                         ${game.active === false ? `<p class="game-deactivated">Деактивирована ${game.deactivatedBy === 'admin' ? 'администратором' : 'автором'} — видна только вам</p>` : ''}
                     </div>
@@ -229,7 +230,10 @@ export class NovelPlatformApp {
             const cardGame = this.mappedGames[gameResource];
             if (cardGame?.canManage && cardGame?.tiers) {
                 bindVersionActions(card, () => this.mappedGames[gameResource], {
-                    onDone: async () => { this.renderGames(); },
+                    onDone: async () => {
+                        await this.loadGames();
+                        this.renderGames();
+                    },
                     onError: error => this.showError(error.message),
                 });
             }
