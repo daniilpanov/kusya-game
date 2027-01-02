@@ -261,7 +261,7 @@ export async function runVersionAction(game, op) {
 // Delegated clicks for [data-vop] buttons inside `root`. All version
 // buttons are disabled while an op (or its dialog) is in flight and
 // re-synced from the fresh tier state afterwards.
-export function bindVersionActions(root, getGame, { onDone, onError } = {}) {
+export function bindVersionActions(root, getGame, { onDone, onError, beforeRun } = {}) {
     root.addEventListener('click', async event => {
         const btn = event.target.closest('[data-vop]');
         if (!btn || btn.disabled)
@@ -272,6 +272,7 @@ export function bindVersionActions(root, getGame, { onDone, onError } = {}) {
         const buttons = [...root.querySelectorAll('[data-vop]')];
         buttons.forEach(b => { b.disabled = true; });
         try {
+            await beforeRun?.();
             const data = await runVersionAction(game, btn.dataset.vop);
             if (data)
                 await onDone?.(data);

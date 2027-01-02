@@ -141,6 +141,10 @@ echo "Running js/tests/runtime-errors.test.js..."
 node js/tests/runtime-errors.test.js
 echo -e "${GREEN}✓ runtime error tests passed!${NC}"
 
+echo "Running js/detail/scene-save-queue.test.js..."
+node js/detail/scene-save-queue.test.js
+echo -e "${GREEN}✓ scene save queue tests passed!${NC}"
+
 echo -e "${YELLOW}Running store write tests...${NC}"
 echo "Running api/store-write.test.php..."
 php api/store-write.test.php

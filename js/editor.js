@@ -16,6 +16,7 @@ import {
 import { LiveStageView } from '#/editor-stage.js';
 import { resolveDragDestination, applyDragDestination, setActionPersonSprite, actionPersonId, isPlacementAction } from '#/lib/scene/drag-binding.js';
 import { buildStageSnapshot } from '#/lib/scene/stage-state.js';
+import { createSceneSaveQueue } from '#/detail/scene-save-queue.js';
 import { orderedSceneKeys } from '#/lib/scene/scene-order.js';
 import { buildEditorContext } from '#/editor-context.js';
 import { buildFlowGraph, resolveEdgeAction } from '#/lib/flow/flow-graph.js';
@@ -84,6 +85,20 @@ export class ScenesEditor {
         this.stageCursor = { groupIndex: 0, actionIndex: -1 };
         this._undoStack = [];
         this._redoStack = [];
+        this._sceneSaveQueue = createSceneSaveQueue({
+            save: (fileName, text) => this.postSceneText(fileName, text),
+            beacon: (fileName, text) => this.beaconSceneText(fileName, text),
+            onSaved: (fileName, text) => {
+                if (this.sceneFileName === fileName) {
+                    this._savedSceneText = text;
+                    this.setStatus('Сохранено', 'success');
+                }
+            },
+            onError: (error, fileName) => {
+                if (this.sceneFileName === fileName)
+                    this.setStatus(`Не удалось сохранить сцену "${this.sceneKey}": ${error.message}`, 'error');
+            },
+        });
 
         this.stageView = new LiveStageView({
             els: {
@@ -219,8 +234,16 @@ export class ScenesEditor {
         if (!await this.loadAuthGate())
             return;
         this.$gameSelect.addEventListener('change', () => this.loadGame(this.$gameSelect.value).catch(e => this.setStatus(e.message, 'error')));
+        window.addEventListener('beforeunload', event => {
+            this.scheduleSceneSave();
+            if (this._sceneSaveQueue.flushUnload())
+                return;
+            event.preventDefault();
+            event.returnValue = '';
+        });
         if (this.$versionButtons) {
             bindVersionActions(this.$versionButtons, () => this.game, {
+                beforeRun: () => this._sceneSaveQueue.flush(),
                 onDone: async () => {
                     await this.reloadCurrentGame();
                     this.setStatus('Версия игры обновлена', 'success');
@@ -228,7 +251,14 @@ export class ScenesEditor {
                 onError: error => this.setStatus(error.message, 'error'),
             });
         }
-        this.$startDevBtn?.addEventListener('click', async () => {
+        for (const link of [this.$versionPlayDevLink, this.$versionPlaySketchLink]) {
+            link?.addEventListener('click', event => {
+                event.preventDefault();
+                const url = link.href;
+                void this._sceneSaveQueue.flush().finally(() => { location.href = url; });
+            });
+        }
+        this.$startDevBtn?.addEventListener('click', () => this.afterFlush(async () => {
             if (!this.game)
                 return;
             this.$startDevBtn.disabled = true;
@@ -241,33 +271,34 @@ export class ScenesEditor {
             } finally {
                 this.$startDevBtn.disabled = false;
             }
-        });
+        }));
         this.$sceneSelect.addEventListener('change', () => this.loadScene(this.$sceneSelect.value).catch(e => this.setStatus(e.message, 'error')));
         this.$exportBtn.addEventListener('click', event => {
             event.stopPropagation();
-            // Without a chosen scene only the .act item is unavailable;
-            // templates and whole-game archives need just the game.
-            this.$downloadMenu.querySelector('[data-download="scene"]')
-                ?.toggleAttribute('disabled', !this.sceneKey);
-            this.$downloadMenu.classList.toggle('hidden');
+            void this.afterFlush(() => {
+                // Without a chosen scene only the .act item is unavailable;
+                // templates and whole-game archives need just the game.
+                this.$downloadMenu.querySelector('[data-download="scene"]')
+                    ?.toggleAttribute('disabled', !this.sceneKey);
+                this.$downloadMenu.classList.toggle('hidden');
+            });
         });
         document.addEventListener('click', event => {
             if (!event.target.closest('.download-menu-wrap'))
                 this.$downloadMenu?.classList.add('hidden');
         });
         this.$downloadMenu.querySelectorAll('[data-download]').forEach(btn =>
-            btn.addEventListener('click', () => this.downloadSource(btn.dataset.download)));
-        this.$saveBtn.addEventListener('click', () => this.saveScene().catch(e => this.setStatus(e.message, 'error')));
-        this.$createGameBtn.addEventListener('click', () => this.createGameFlow().catch(e => this.setStatus(e.message, 'error')));
-        this.$importGameBtn.addEventListener('click', () => this.importGameFlow().catch(e => this.setStatus(e.message, 'error')));
-        this.$createSceneBtn?.addEventListener('click', () => this.createSceneFlow().catch(e => this.setStatus(e.message, 'error')));
-        this.$renameSceneBtn?.addEventListener('click', () => this.renameSceneFlow().catch(e => this.setStatus(e.message, 'error')));
-        this.$deleteSceneBtn?.addEventListener('click', () => this.deleteSceneFlow().catch(e => this.setStatus(e.message, 'error')));
-        this.$filesBtn?.addEventListener('click', () => this.gameBrowser.open().catch(e => this.setStatus(e.message, 'error')));
-        this.$editInfoBtn.addEventListener('click', () => this.editInfoFlow().catch(e => this.setStatus(e.message, 'error')));
-        this.$duplicateGameBtn.addEventListener('click', () => this.duplicateGameFlow().catch(e => this.setStatus(e.message, 'error')));
-        this.$archiveGameBtn.addEventListener('click', () => this.archiveGameFlow());
-        this.$deleteGameBtn.addEventListener('click', () => this.deleteGameFlow().catch(e => this.setStatus(e.message, 'error')));
+            btn.addEventListener('click', () => this.afterFlush(() => this.downloadSource(btn.dataset.download))));
+        this.$createGameBtn.addEventListener('click', () => this.afterFlush(() => this.createGameFlow()).catch(e => this.setStatus(e.message, 'error')));
+        this.$importGameBtn.addEventListener('click', () => this.afterFlush(() => this.importGameFlow()).catch(e => this.setStatus(e.message, 'error')));
+        this.$createSceneBtn?.addEventListener('click', () => this.afterFlush(() => this.createSceneFlow()).catch(e => this.setStatus(e.message, 'error')));
+        this.$renameSceneBtn?.addEventListener('click', () => this.afterFlush(() => this.renameSceneFlow()).catch(e => this.setStatus(e.message, 'error')));
+        this.$deleteSceneBtn?.addEventListener('click', () => this.afterFlush(() => this.deleteSceneFlow()).catch(e => this.setStatus(e.message, 'error')));
+        this.$filesBtn?.addEventListener('click', () => this.afterFlush(() => this.gameBrowser.open()).catch(e => this.setStatus(e.message, 'error')));
+        this.$editInfoBtn.addEventListener('click', () => this.afterFlush(() => this.editInfoFlow()).catch(e => this.setStatus(e.message, 'error')));
+        this.$duplicateGameBtn.addEventListener('click', () => this.afterFlush(() => this.duplicateGameFlow()).catch(e => this.setStatus(e.message, 'error')));
+        this.$archiveGameBtn.addEventListener('click', () => this.afterFlush(() => this.archiveGameFlow()));
+        this.$deleteGameBtn.addEventListener('click', () => this.afterFlush(() => this.deleteGameFlow()).catch(e => this.setStatus(e.message, 'error')));
         this.$uploadBgBtn.addEventListener('click', () => this.openAssetUpload('background'));
         this.$uploadSpriteBtn.addEventListener('click', () => this.openAssetUpload('sprite'));
 
@@ -291,6 +322,10 @@ export class ScenesEditor {
         });
 
         await this.loadGames();
+    }
+
+    afterFlush(action) {
+        return this._sceneSaveQueue.flush().then(() => action());
     }
 
     setStatus(message, type = '') {
@@ -755,6 +790,7 @@ export class ScenesEditor {
     }
 
     async loadGame(gameResource) {
+        await this._sceneSaveQueue.flush();
         this.game = this.games.find(game => game.resource === gameResource) ?? null;
         this.editorContext = null;
         this.descriptor = null;
@@ -794,6 +830,7 @@ export class ScenesEditor {
     }
 
     resetScene() {
+        void this._sceneSaveQueue.flush();
         this.ast = null;
         this._savedSceneText = null;
         this.sceneKey = null;
@@ -815,6 +852,7 @@ export class ScenesEditor {
     }
 
     async loadScene(sceneKey) {
+        await this._sceneSaveQueue.flush();
         if (!this.descriptor?.scenes?.[sceneKey]) {
             this.resetScene();
             return;
@@ -960,6 +998,7 @@ export class ScenesEditor {
         this.refreshVarsDatalist();
         this.stageView.render();
         this.panelFlowView.syncIfVisible();
+        this.scheduleSceneSave();
     }
 
     onStageCursorChange(groupIndex, actionIndex) {
@@ -1450,31 +1489,51 @@ export class ScenesEditor {
         this.setStatus(`Файл ${link.download} сохранён`, 'success');
     }
 
-    async saveScene() {
+    scheduleSceneSave() {
+        if (!this.ast || !this.sceneFileName || this.noDevVersion)
+            return;
         let text;
         try {
             text = this.buildSceneText();
-        } catch (error) {
-            return this.setStatus(`Сохранение невозможно: ${error.message}`, 'error');
+        } catch {
+            return;
         }
+        if (text !== this._savedSceneText) {
+            this._sceneSaveQueue.schedule(this.sceneFileName, text);
+            this.setStatus('Сохраняем изменения…');
+        }
+    }
 
-        this.$saveBtn.disabled = true;
+    async postSceneText(fileName, text) {
         try {
-            await Utils.fetchJSON(`/api/games/${this.game.resource.split('/').pop()}/scenes/${encodeURIComponent(this.sceneFileName)}`, {
+            return await Utils.fetchJSON(`/api/games/${encodeURIComponent(this.currentGameId())}/scenes/${encodeURIComponent(fileName)}`, {
                 method: 'POST',
+                keepalive: true,
                 body: { content: text },
             });
-            this._savedSceneText = text;
-            this.setStatus(`Сцена "${this.sceneKey}" сохранена на сервер`, 'success');
         } catch (error) {
-            this.setStatus(`Не удалось сохранить: ${error.message}`, 'error');
-        } finally {
-            this.$saveBtn.disabled = false;
+            if (error instanceof TypeError)
+                throw new Error('нет связи с сервером или запрос слишком большой');
+            throw error;
+        }
+    }
+
+    beaconSceneText(fileName, text) {
+        const url = `/api/games/${encodeURIComponent(this.currentGameId())}/scenes/${encodeURIComponent(fileName)}`;
+        const body = new Blob([JSON.stringify({ content: text })], { type: 'application/json' });
+        try {
+            return !!navigator.sendBeacon?.(url, body);
+        } catch {
+            return false;
         }
     }
 
     hasUnsavedSceneChanges() {
-        if (!this.ast || this._savedSceneText == null)
+        if (!this.ast)
+            return false;
+        if (this._sceneSaveQueue.isBusy() || this._sceneSaveQueue.hasFailed())
+            return true;
+        if (this._savedSceneText == null)
             return false;
         try {
             return this.buildSceneText() !== this._savedSceneText;
