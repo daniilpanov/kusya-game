@@ -1087,6 +1087,15 @@
         min-height: 44px;
         padding: 10px 12px;
     }
+
+    .editor-form-body .field-row .editor-radio-group {
+        width: 100%;
+        box-sizing: border-box;
+    }
+
+    .editor-radio-option {
+        min-height: 44px;
+    }
 }
 
 .editor-form-dialog::backdrop {
@@ -1112,6 +1121,37 @@
 .editor-form-body .field-row select {
     flex: 1;
     min-width: 0;
+}
+
+.editor-form-body .field-row .editor-radio-group {
+    flex: 1;
+    display: flex;
+    gap: 6px;
+    min-width: 0;
+}
+
+.editor-radio-option {
+    flex: 1;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    gap: 6px;
+    padding: 8px 10px;
+    border: 1px solid #c3cad4;
+    border-radius: 6px;
+    cursor: pointer;
+    font-size: 14px;
+}
+
+.editor-radio-option:has(input:checked) {
+    background: #344054;
+    border-color: #344054;
+    color: #fff;
+}
+
+.editor-radio-option:has(input:disabled) {
+    opacity: 0.45;
+    cursor: not-allowed;
 }
 
 .editor-form-buttons {

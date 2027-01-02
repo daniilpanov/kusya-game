@@ -441,8 +441,9 @@ export class ScenesEditor {
     }
 
     // Native <dialog> form modal. fields: [{name,label,type:'text'|'textarea'|
-    // 'select'|'file'|'checkbox',options?,value?,accept?,required?,hint?,
-    // showWhen?:{field,values:[...]}}]. Resolves values object or null.
+    // 'select'|'radio'|'file'|'checkbox',options?,value?,accept?,required?,hint?,
+    // showWhen?:{field,values:[...]},onChange?:(value,controls)=>void}].
+    // Resolves values object or null.
     openFormModal(title, fields, submitLabel = 'OK') {
         return new Promise(resolve => {
             const dlg = document.createElement('dialog');
@@ -480,6 +481,30 @@ export class ScenesEditor {
                         input.appendChild(option);
                     }
                     input.value = field.value ?? '';
+                } else if (field.type === 'radio') {
+                    input = document.createElement('div');
+                    input.className = 'editor-radio-group';
+                    for (const opt of field.options ?? []) {
+                        const option = document.createElement('label');
+                        option.className = 'editor-radio-option';
+                        const radio = document.createElement('input');
+                        radio.type = 'radio';
+                        radio.name = `editor-modal-${field.name}`;
+                        radio.value = opt.value;
+                        radio.checked = opt.value === field.value;
+                        radio.disabled = !!opt.disabled;
+                        option.append(radio, document.createTextNode(opt.label));
+                        input.appendChild(option);
+                    }
+                    Object.defineProperty(input, 'value', {
+                        get: () => input.querySelector('input[type="radio"]:checked')?.value ?? '',
+                        set: value => {
+                            const radio = [...input.querySelectorAll('input[type="radio"]')]
+                                .find(r => r.value === value);
+                            if (radio)
+                                radio.checked = true;
+                        },
+                    });
                 } else if (field.type === 'textarea') {
                     input = document.createElement('textarea');
                     input.rows = field.rows ?? 3;
@@ -521,8 +546,11 @@ export class ScenesEditor {
                 }
             };
             for (const field of fields) {
-                if (field.type === 'select')
-                    controls[field.name]?.addEventListener('change', syncVisibility);
+                if (field.type === 'select' || field.type === 'radio')
+                    controls[field.name]?.addEventListener('change', () => {
+                        syncVisibility();
+                        field.onChange?.(controls[field.name].value, controls);
+                    });
             }
             syncVisibility();
 
