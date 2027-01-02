@@ -48,7 +48,6 @@ export class ScenesEditor {
         this.$sceneSelect = document.getElementById('sceneSelect');
         this.$exportBtn = document.getElementById('exportBtn');
         this.$downloadMenu = document.getElementById('downloadMenu');
-        this.$saveBtn = document.getElementById('saveBtn');
         this.$createGameBtn = document.getElementById('createGameBtn');
         this.$importGameBtn = document.getElementById('importGameBtn');
         this.$createSceneBtn = document.getElementById('createSceneBtn');
@@ -439,8 +438,6 @@ export class ScenesEditor {
         const canUpload = hasGame && !!this.descriptor && !noDev;
         this.$uploadBgBtn.disabled = !canUpload;
         this.$uploadSpriteBtn.disabled = !canUpload;
-        if (noDev)
-            this.$saveBtn.disabled = true;
     }
 
     // Native <dialog> form modal. fields: [{name,label,type:'text'|'textarea'|
@@ -846,7 +843,6 @@ export class ScenesEditor {
         this.panelFlowView.hide();
         this.rebuildSceneSelect();
         this.$exportBtn.disabled = !this.game;
-        this.$saveBtn.disabled = true;
         this.manageGameButtons();
         this.stageView.render();
     }
@@ -881,7 +877,6 @@ export class ScenesEditor {
         this.stageView.selectedPersonId = null;
         this.$sceneSelect.value = sceneKey;
         this.$exportBtn.disabled = false;
-        this.$saveBtn.disabled = false;
         this.setStatus(`Сцена "${sceneKey}" загружена`, 'success');
         this.manageGameButtons();
         this.stageView.show();
