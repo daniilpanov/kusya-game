@@ -1080,7 +1080,8 @@
 
     .editor-form-body .field-row input[type='text'],
     .editor-form-body .field-row textarea,
-    .editor-form-body .field-row select {
+    .editor-form-body .field-row select,
+    .editor-form-body .field-row .editor-file-button {
         width: 100%;
         box-sizing: border-box;
         font-size: 16px;
@@ -1118,9 +1119,24 @@
 
 .editor-form-body .field-row input[type='text'],
 .editor-form-body .field-row textarea,
-.editor-form-body .field-row select {
+.editor-form-body .field-row select,
+.editor-form-body .field-row .editor-file-button {
     flex: 1;
     min-width: 0;
+}
+
+.editor-file-button {
+    padding: 8px 10px;
+    border: 1px solid #c3cad4;
+    border-radius: 6px;
+    background: #fff;
+    cursor: pointer;
+    font: inherit;
+    font-size: 14px;
+    text-align: left;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
 }
 
 .editor-form-body .field-row .editor-radio-group {

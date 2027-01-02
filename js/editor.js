@@ -443,6 +443,7 @@ export class ScenesEditor {
     // Native <dialog> form modal. fields: [{name,label,type:'text'|'textarea'|
     // 'select'|'radio'|'file'|'checkbox',options?,value?,accept?,required?,hint?,
     // showWhen?:{field,values:[...]},onChange?:(value,controls)=>void}].
+    // 'file' renders a button backed by a body-level input for mobile pickers.
     // Resolves values object or null.
     openFormModal(title, fields, submitLabel = 'OK') {
         return new Promise(resolve => {
@@ -461,6 +462,7 @@ export class ScenesEditor {
 
             const controls = {};
             const rows = {};
+            const externalInputs = [];
             for (const field of fields) {
                 const row = document.createElement('div');
                 row.className = 'field-row';
@@ -512,10 +514,26 @@ export class ScenesEditor {
                     if (field.readonly)
                         input.readOnly = true;
                 } else if (field.type === 'file') {
-                    input = document.createElement('input');
-                    input.type = 'file';
+                    const picker = document.createElement('input');
+                    picker.type = 'file';
+                    picker.hidden = true;
                     if (field.accept)
-                        input.accept = field.accept;
+                        picker.accept = field.accept;
+                    document.body.appendChild(picker);
+                    externalInputs.push(picker);
+
+                    input = document.createElement('button');
+                    input.type = 'button';
+                    input.className = 'editor-file-button';
+                    input.textContent = 'Выбрать файл';
+                    input.dataset.pickedFile = '';
+                    picker.addEventListener('change', () => {
+                        const file = picker.files?.[0] ?? null;
+                        input.dataset.pickedFile = file ? '1' : '';
+                        input.textContent = file ? file.name : 'Выбрать файл';
+                    });
+                    input.addEventListener('click', () => picker.click());
+                    input.pickedFile = () => picker.files?.[0] ?? null;
                 } else if (field.type === 'checkbox') {
                     input = document.createElement('input');
                     input.type = 'checkbox';
@@ -572,6 +590,8 @@ export class ScenesEditor {
                 if (settled)
                     return;
                 settled = true;
+                for (const picker of externalInputs)
+                    picker.remove();
                 dlg.close();
                 resolve(value);
             };
@@ -584,7 +604,7 @@ export class ScenesEditor {
                 for (const field of fields) {
                     const input = controls[field.name];
                     values[field.name] = field.type === 'file'
-                        ? (input.files?.[0] ?? null)
+                        ? input.pickedFile()
                         : field.type === 'checkbox'
                             ? input.checked
                             : input.value;
